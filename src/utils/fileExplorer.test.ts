@@ -48,4 +48,30 @@ describe("buildFileTreeWithIds", () => {
     expect(lib.fileCount).toBe(2);
     expect(childrenOf(childrenOf(lib)[0])[0]).toMatchObject({ name: "src", isLibrary: true });
   });
+
+  // Source paths come from the API as JSON. JSON.parse makes "__proto__" an own key.
+  it.each(["__proto__", "constructor", "toString", "hasOwnProperty"])(
+    "handles the path part %s like any other name",
+    (name) => {
+      const paths = [name, `${name}/A.sol`, `src/${name}/B.sol`, `src/${name}`];
+      const unsafeSources = JSON.parse(JSON.stringify(Object.fromEntries(paths.map((p) => [p, { content: p }]))));
+
+      const tree = buildFileTreeWithIds(unsafeSources, "src/Main.sol:Main");
+
+      const files: FileNode[] = [];
+      const collect = (nodes: FileNode[]) =>
+        nodes.forEach((node) => (node.type === "file" ? files.push(node) : collect(childrenOf(node))));
+      collect(tree);
+      expect(files.map((file) => file.id).sort()).toEqual([...paths].sort());
+      files.forEach((file) => expect(file.content).toBe(file.id));
+      expect(Object.keys(Object.prototype)).toEqual([]);
+      expect(Object.keys(Object)).toEqual([]);
+    }
+  );
+
+  it("keeps a file and a folder that have the same name", () => {
+    const tree = buildFileTreeWithIds({ a: { content: "file" }, "a/B.sol": { content: "b" } }, "a:A");
+    expect(tree.map((n) => n.type)).toEqual(["file", "folder"]);
+    expect(names(childrenOf(tree[1]))).toEqual(["B.sol"]);
+  });
 });
