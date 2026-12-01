@@ -69,9 +69,24 @@ describe("buildFileTreeWithIds", () => {
     }
   );
 
-  it("keeps a file and a folder that have the same name", () => {
-    const tree = buildFileTreeWithIds({ a: { content: "file" }, "a/B.sol": { content: "b" } }, "a:A");
-    expect(tree.map((n) => n.type)).toEqual(["file", "folder"]);
-    expect(names(childrenOf(tree[1]))).toEqual(["B.sol"]);
+  it("keeps a file and a folder that have the same name, with different ids", () => {
+    const tree = buildFileTreeWithIds(
+      { a: { content: "file" }, "a/": { content: "x" }, "a/B.sol": { content: "b" } },
+      "a:A"
+    );
+    expect(tree.map((n) => [n.type, n.id])).toEqual([
+      ["file", "a"],
+      ["file", "a/"],
+      ["folder", "a//"],
+    ]);
+    expect(names(childrenOf(tree[2]))).toEqual(["B.sol"]);
+  });
+
+  it("keeps each source key as its own file", () => {
+    const tree = buildFileTreeWithIds({ "a/B.sol": { content: "1" }, "a//B.sol": { content: "2" } }, "a/B.sol:B");
+    expect(childrenOf(tree[0]).map((n) => [n.id, n.content])).toEqual([
+      ["a/B.sol", "1"],
+      ["a//B.sol", "2"],
+    ]);
   });
 });
