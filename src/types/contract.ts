@@ -14,7 +14,7 @@ export interface ContractData {
   abi: AbiItem[] | null;
   metadata: Record<string, unknown> | null;
   storageLayout: StorageLayoutData | VyperStorageLayout | null;
-  transientStorageLayout?: StorageLayoutData | null;
+  transientStorageLayout?: StorageLayoutData | VyperStorageLayout | null;
   additionalInput?: {
     storage_layout_overrides?: Record<string, VyperStorageLayout>;
   } | null;
@@ -227,7 +227,20 @@ export interface VyperStorageLayoutEntry {
   n_slots: number;
 }
 
-export type VyperStorageLayout = Record<string, VyperStorageLayoutEntry>;
+/**
+ * A key is a variable, or a module that the contract initializes (`initializes: lib`).
+ * A module holds the layout of its own variables, so the layout can be nested.
+ */
+export interface VyperStorageLayout {
+  [name: string]: VyperStorageLayoutEntry | VyperStorageLayout;
+}
+
+export function isVyperStorageLayoutEntry(
+  entry: VyperStorageLayoutEntry | VyperStorageLayout
+): entry is VyperStorageLayoutEntry {
+  // A module can declare a variable with the name `slot`, but then `slot` is an object.
+  return typeof entry.slot === "number";
+}
 
 export function isSolidityStorageLayout(layout: StorageLayoutData | VyperStorageLayout): layout is StorageLayoutData {
   return "storage" in layout && Array.isArray((layout as StorageLayoutData).storage);

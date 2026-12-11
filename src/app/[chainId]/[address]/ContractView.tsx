@@ -18,7 +18,7 @@ import { ContractHeader, canInteract, checkLibraries, getChecksummedAddress, isV
 import ContractTabs from "./ContractTabs";
 import ContractAbi from "./sections/ABI";
 import ContractSource from "./sections/ContractSource";
-import { SourceViewData } from "@/types/contract";
+import { SourceViewData, isSolidityStorageLayout } from "@/types/contract";
 import JsonViewOnlyEditor from "@/components/JsonViewOnlyEditor";
 import BytecodeDiffView from "@/components/BytecodeDiffView";
 import LibraryTransformations from "./sections/LibraryTransformations";
@@ -216,6 +216,17 @@ export default async function ContractView({
   const hasStorageLayoutSupport = isSolidity && compilerVersion && semver.gte(compilerVersion, "0.5.13");
   const hasVyperStorageLayoutSupport = isVyper && compilerVersion && semver.gte(compilerVersion, "0.4.1");
   const hasTransientStorageLayoutSupport = isSolidity && compilerVersion && semver.gte(compilerVersion, "0.8.27");
+  // Vyper returns layouts from 0.4.1b4. semver.coerce drops the "b3" of 0.4.1b3, so check the betas before it here.
+  const hasVyperTransientStorageLayoutSupport =
+    hasVyperStorageLayoutSupport && !/^0\.4\.1b[1-3](\D|$)/.test(contract.compilation.compilerVersion);
+  // A Solidity layout is `{storage, types}` and shows only if it has `types`.
+  // A Vyper layout is an object of variables and shows if it is not empty.
+  const transientStorageLayout = contract.transientStorageLayout;
+  const hasTransientStorageLayout =
+    transientStorageLayout &&
+    (isSolidityStorageLayout(transientStorageLayout)
+      ? Boolean(transientStorageLayout.types)
+      : Object.keys(transientStorageLayout).length > 0);
   const hasMetadataSupport = isSolidity && compilerVersion && semver.gte(compilerVersion, "0.4.7");
 
   // Determine if this is an exact match
@@ -683,9 +694,9 @@ export default async function ContractView({
                   <div className="bg-gray-100 py-4">
                     <h2 className="text-xl font-semibold text-gray-800">Transient Storage Layout</h2>
                   </div>
-                  {contractWithPlaceholders.transientStorageLayout?.types ? (
+                  {transientStorageLayout && hasTransientStorageLayout ? (
                     <StorageLayout
-                      storageLayout={contractWithPlaceholders.transientStorageLayout}
+                      storageLayout={transientStorageLayout}
                       sourcePath={contract.compilation.fullyQualifiedName.slice(
                         0,
                         contract.compilation.fullyQualifiedName.lastIndexOf(":")
@@ -694,9 +705,13 @@ export default async function ContractView({
                   ) : (
                     <div className="flex flex-col items-center justify-center h-full bg-white rounded-lg p-4">
                       <div className="text-gray-700 text-sm">
-                        {!hasTransientStorageLayoutSupport
-                          ? "Transient storage layout is only available for Solidity contracts compiled with version ≥ 0.8.27."
-                          : "No transient storage layouts found in the compiler output."}
+                        {isVyper && !hasVyperTransientStorageLayoutSupport
+                          ? "Transient storage layout is only available for Vyper contracts compiled with version ≥ 0.4.1b4."
+                          : isVyper
+                            ? "No transient storage layout found. Either the contract uses no transient storage, or it was verified before Sourcify started to store this layout for Vyper contracts."
+                            : !hasTransientStorageLayoutSupport
+                              ? "Transient storage layout is only available for Solidity contracts compiled with version ≥ 0.8.27."
+                              : "No transient storage layouts found in the compiler output."}
                       </div>
                     </div>
                   )}
