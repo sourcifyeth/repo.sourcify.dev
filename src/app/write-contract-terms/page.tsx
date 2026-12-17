@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Terms of use: Read / Write Contract",
-  description: "Terms of use for the Read / Write Contract feature of repo.sourcify.dev",
+  title: "Terms of use: Read/Write Contract",
+  description: "Terms of use for the Read/Write Contract feature of repo.sourcify.dev",
 };
 
 /** Change this date when the text changes (point 9). */
 const LAST_CHANGE = "23 November 2026";
 
 /**
- * The short terms of the "Read / Write Contract" section (decision D8). Modelled on the terms of Louper,
+ * The short terms of the "Read/Write Contract" section (decision D8). Modelled on the terms of Louper,
  * Etherscan and Safe. The Argot Collective reviews the text before release.
  */
 export default function TermsPage() {
@@ -47,10 +47,10 @@ export default function TermsPage() {
   ];
   return (
     <div className="max-w-3xl">
-      <h1 className="text-xl font-bold text-gray-900 md:text-3xl">Terms of use: Read / Write Contract</h1>
+      <h1 className="text-xl font-bold text-gray-900 md:text-3xl">Terms of use: Read/Write Contract</h1>
       <p className="mt-1 text-sm text-gray-500">Last change: {LAST_CHANGE}</p>
       <p className="mt-4 text-sm leading-6 text-gray-700">
-        These terms apply when you use the Read / Write Contract section on the contract pages of repo.sourcify.dev.
+        These terms apply when you use the Read/Write Contract section on the contract pages of repo.sourcify.dev.
       </p>
       <ol className="mt-6 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white px-5 shadow-sm md:px-6">
         {points.map(([title, text], i) => (

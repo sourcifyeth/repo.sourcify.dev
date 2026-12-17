@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { IoCheckmark, IoCopyOutline, IoSearch } from "react-icons/io5";
 import type { Fn, Mutability } from "@/utils/interact/abi";
 import { copyText } from "@/utils/clipboard";
@@ -48,12 +48,37 @@ export function KindBadge({ fn }: { fn: Fn }) {
 }
 
 /** The selector in a small grey chip with a copy button. */
-export function SelectorChip({ fn, focusable = true }: { fn: Fn; focusable?: boolean }) {
+export function SelectorChip({
+  fn,
+  focusable = true,
+  onGrey = false,
+}: {
+  fn: Fn;
+  focusable?: boolean;
+  /** On a grey background (an open card): the chip is white with a border, and the selector is a link
+   *  to its entry in Sourcify's signature database (4byte.sourcify.dev) */
+  onGrey?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   if (!fn.selector) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-gray-100 pl-1.5 pr-0.5 font-mono text-xs leading-5 text-gray-600">
-      {fn.selector}
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded pl-1.5 pr-0.5 font-mono text-xs leading-5 text-gray-600 ${onGrey ? "border border-gray-200 bg-white" : "bg-gray-100"}`}
+    >
+      {onGrey ? (
+        <a
+          href={`https://4byte.sourcify.dev/?q=${fn.selector}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-tooltip-id="global-tooltip"
+          data-tooltip-content="The function selector. Look it up in the Sourcify signature database"
+          className="rounded hover:text-cerulean-blue-600 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-cerulean-blue-500"
+        >
+          {fn.selector}
+        </a>
+      ) : (
+        fn.selector
+      )}
       <span
         role="button"
         // Inside a row button the chip is not a second tab stop; the selector is also in the open row
@@ -82,6 +107,27 @@ export function SelectorChip({ fn, focusable = true }: { fn: Fn; focusable?: boo
   );
 }
 
+/**
+ * A name in code ("currentLiquidityRate", "setUser_E") that can break only between its words, so that a narrow
+ * column does not cut a word. <wbr> adds nothing to copied text.
+ */
+export function BreakableName({ text }: { text: string }) {
+  const parts = text
+    .replace(/([a-z0-9])([A-Z])/g, "$1\n$2")
+    .replace(/([_,])(?=.)/g, "$1\n")
+    .split("\n");
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 const MUTABILITY_HELP: Record<Mutability, string> = {
   view: "view: reads the state of the contract. No wallet and no gas.",
   pure: "pure: computes a result from the inputs only. No wallet and no gas.",
@@ -105,10 +151,13 @@ export function Selector({ fn, className = "" }: { fn: Fn; className?: string })
   );
 }
 
+/** "Ethereum Mainnet (1)" → "Ethereum Mainnet": the same name on every button and note */
+export const plainChainName = (name: string) => name.replace(/ \(\d+\)$/, "");
+
 export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <span
-      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${className}`}
+      className={`inline-block animate-spin rounded-full motion-reduce:animate-none border-2 border-current border-t-transparent ${className}`}
       aria-hidden="true"
     />
   );
@@ -186,5 +235,8 @@ export function SearchInput({
 export function matchesSearch(fn: Fn, query: string): boolean {
   const text = query.trim().toLowerCase();
   if (!text) return true;
-  return fn.signature.toLowerCase().includes(text) || fn.selector.toLowerCase().startsWith(text);
+  if (fn.signature.toLowerCase().includes(text)) return true;
+  // A selector also without "0x". Short hex text ("add", "face") is more likely a part of a name
+  const selector = text.startsWith("0x") ? text : /^[0-9a-f]{6,8}$/.test(text) ? `0x${text}` : null;
+  return selector !== null && fn.selector.toLowerCase().startsWith(selector);
 }

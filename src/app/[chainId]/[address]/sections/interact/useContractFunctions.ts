@@ -90,6 +90,11 @@ export function useContractFunctions(props: ContractInteractionProps, explorerUr
     [props.abi, props.userdoc, props.devdoc]
   );
 
+  const allFunctions = useMemo(
+    () => [...(implementation.status === "verified" ? implementation.functions : []), ...own],
+    [implementation, own]
+  );
+
   return useMemo(() => {
     const verified = implementation.status === "verified" ? implementation : null;
     const source: AbiSource = verified && wanted === "implementation" ? "implementation" : "own";
@@ -121,10 +126,14 @@ export function useContractFunctions(props: ContractInteractionProps, explorerUr
       implementationCount: props.proxy.implementationCount,
       implementation,
       implementationVerified: !!verified,
+      /** The functions that run for a call: the implementation's for a proxy with a verified one, else the contract's own */
+      logicFunctions: verified ? verified.functions : own,
+      /** Both sets: a card that was opened keeps its state while the user looks at the other set */
+      allFunctions,
       ctx,
       counts: { own: own.length, implementation: verified?.functions.length ?? 0 },
     };
-  }, [implementation, wanted, own, props, explorerUrl]);
+  }, [implementation, wanted, own, allFunctions, props, explorerUrl]);
 }
 
 export type FunctionSet = ReturnType<typeof useContractFunctions>;

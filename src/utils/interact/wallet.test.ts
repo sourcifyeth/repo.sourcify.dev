@@ -241,6 +241,30 @@ describe("sendTransaction", () => {
     expect(requests.filter((request) => request.method === "eth_sendTransaction")).toHaveLength(1);
   });
 
+  it("gives the wallet's own words for an error, and does not ask the wallet a second time", async () => {
+    // viem's wallet client asks again with wallet_sendTransaction after these codes, and replaces the message
+    for (const code of [-32000, -32602, -32603, -32601, 4100, undefined]) {
+      const words = "Ledger device: Condition of use not satisfied";
+      const { provider, requests } = fakeProvider({
+        eth_chainId: () => "0x1",
+        eth_sendTransaction: () => {
+          throw { code, message: words };
+        },
+      });
+      const error = await sendTransaction(provider, TX, 1, () => undefined).catch((caught: unknown) => caught);
+      expect(walletError(error)).toEqual({ kind: "wallet-error", message: words });
+      expect(requests.map((request) => request.method)).toEqual(["eth_chainId", "eth_sendTransaction"]);
+    }
+  });
+
+  it("gives the wallet exactly the transaction, with the value in hex", async () => {
+    const { provider, requests } = fakeProvider({ eth_chainId: () => "0x1", eth_sendTransaction: () => HASH });
+    await sendTransaction(provider, { ...TX, value: BigInt(255) }, 1, () => undefined, { receiptTimeoutMs: 50 });
+    expect(requests.find((request) => request.method === "eth_sendTransaction")?.params).toEqual([
+      { from: TX.from, to: TX.to, data: TX.data, value: "0xff" },
+    ]);
+  });
+
   it("returns the mined transaction with its block and gas", async () => {
     const { provider } = fakeProvider({
       eth_chainId: () => "0x1",
