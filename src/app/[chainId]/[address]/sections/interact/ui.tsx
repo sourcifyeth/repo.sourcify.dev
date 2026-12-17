@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { IoCheckmark, IoCopyOutline, IoSearch } from "react-icons/io5";
 import type { Fn, Mutability } from "@/utils/interact/abi";
 import { copyText } from "@/utils/clipboard";
@@ -107,6 +107,27 @@ export function SelectorChip({
   );
 }
 
+/**
+ * A name in code ("currentLiquidityRate", "setUser_E") that can break only between its words, so that a narrow
+ * column does not cut a word. <wbr> adds nothing to copied text.
+ */
+export function BreakableName({ text }: { text: string }) {
+  const parts = text
+    .replace(/([a-z0-9])([A-Z])/g, "$1\n$2")
+    .replace(/([_,])(?=.)/g, "$1\n")
+    .split("\n");
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 const MUTABILITY_HELP: Record<Mutability, string> = {
   view: "view: reads the state of the contract. No wallet and no gas.",
   pure: "pure: computes a result from the inputs only. No wallet and no gas.",
@@ -130,10 +151,13 @@ export function Selector({ fn, className = "" }: { fn: Fn; className?: string })
   );
 }
 
+/** "Ethereum Mainnet (1)" → "Ethereum Mainnet": the same name on every button and note */
+export const plainChainName = (name: string) => name.replace(/ \(\d+\)$/, "");
+
 export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <span
-      className={`inline-block animate-spin rounded-full border-2 border-current border-t-transparent ${className}`}
+      className={`inline-block animate-spin rounded-full motion-reduce:animate-none border-2 border-current border-t-transparent ${className}`}
       aria-hidden="true"
     />
   );
@@ -211,5 +235,8 @@ export function SearchInput({
 export function matchesSearch(fn: Fn, query: string): boolean {
   const text = query.trim().toLowerCase();
   if (!text) return true;
-  return fn.signature.toLowerCase().includes(text) || fn.selector.toLowerCase().startsWith(text);
+  if (fn.signature.toLowerCase().includes(text)) return true;
+  // A selector also without "0x". Short hex text ("add", "face") is more likely a part of a name
+  const selector = text.startsWith("0x") ? text : /^[0-9a-f]{6,8}$/.test(text) ? `0x${text}` : null;
+  return selector !== null && fn.selector.toLowerCase().startsWith(selector);
 }

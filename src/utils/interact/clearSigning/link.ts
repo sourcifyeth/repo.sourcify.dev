@@ -6,6 +6,10 @@
  * The link is by argument position: the descriptor's names can differ from the names of the verified ABI.
  * If anything does not fit (signature, a path, an input that the model does not show), there is no link,
  * and the function keeps its ABI form.
+ *
+ * Workaround: this module and signature.ts parse the signature and the paths of a model a second time, and
+ * `presentationOf` guesses which fields the SDK added itself. The SDK (0.4.2) knows both, but does not export
+ * them. When it does, use its data here and remove signature.ts.
  */
 import type { InputField, InputFieldGroup, InputModel } from "@ethereum-sourcify/clear-signing/builder";
 import { type AbiParam, type Fn, type FormValue, arrayOf, elementParam } from "../abi";
@@ -76,6 +80,20 @@ export interface LinkedModel {
   items: LinkedItem[];
   /** True if the model has a field for the native value */
   hasValue: boolean;
+}
+
+/**
+ * The intent as one line. A descriptor can give it as a text ("Approve") or as several named parts
+ * ({ "Native Staking": "Withdraw", Rewards: "Consensus" }), which become "Native Staking: Withdraw, Rewards: Consensus".
+ */
+export function intentText(intent: string | Record<string, string> | undefined): string | undefined {
+  const text =
+    typeof intent === "string"
+      ? intent
+      : Object.entries(intent ?? {})
+          .map(([name, value]) => `${name}: ${value}`)
+          .join(", ");
+  return text.trim() || undefined;
 }
 
 /* ------------------------------------------------------------ value access */
@@ -270,9 +288,10 @@ export function linkModel(model: InputModel, fn: Fn): LinkedModel | null {
     if (shown.filter((steps) => startsWith(unit, steps)).length !== 1) return null;
   }
 
+  const intent = intentText(model.intent);
   return {
     model,
-    ...(typeof model.intent === "string" && model.intent.trim() ? { intent: model.intent.trim() } : {}),
+    ...(intent ? { intent } : {}),
     inputs: parsed.inputs,
     items: tokenInputsFirst(items),
     hasValue,
@@ -342,4 +361,28 @@ export function tokenAddressOf(
   if (!address || !/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
   const normal = address.toLowerCase();
   return presentation.nativeAddresses?.includes(normal) ? "native" : normal;
+}
+
+/**
+ * The new form values after an edit: an amount loses its value if the edit changes its token. "1" typed for a
+ * token with 18 decimals is another raw number than "1" of a token with 6 decimals, and the page must not turn
+ * one amount into another one. The edited input itself keeps its new value.
+ */
+export function clearAmountsOfChangedTokens(
+  items: LinkedItem[],
+  before: FormValue[],
+  after: FormValue[],
+  contract: string
+): FormValue[] {
+  let result = after;
+  for (const item of items) {
+    if (item.kind === "group") result = clearAmountsOfChangedTokens(item.items, before, result, contract);
+    if (item.kind !== "input") continue;
+    const token = item.presentation.token;
+    if (!token || (token.kind !== "input" && token.kind !== "map")) continue;
+    const was = tokenAddressOf(item.presentation, before, contract);
+    if (was !== null && was !== tokenAddressOf(item.presentation, after, contract))
+      result = withValueAt(result, item.steps, "");
+  }
+  return result;
 }

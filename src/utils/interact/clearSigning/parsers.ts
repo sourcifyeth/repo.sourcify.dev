@@ -3,20 +3,7 @@
  * to the raw value of the argument, and back. All amounts use exact decimal math on text and bigint.
  * The SDK takes raw values only; these functions are the page's part of "reverse clear signing".
  */
-import { scaleDecimal } from "../abi";
-
-/* ----------------------------------------------------------- invalid text */
-
-const INVALID_MARK = " (not valid)";
-
-/**
- * What a field stores when its text cannot become a raw value: the text with a mark. The form then counts
- * the input as wrong (it is not a number), so an unparsed value is never encoded or sent.
- */
-export const invalidRaw = (text: string) => `${text}${INVALID_MARK}`;
-
-/** The text inside a value that `invalidRaw` made, or null for any other value. */
-export const invalidText = (raw: string) => (raw.endsWith(INVALID_MARK) ? raw.slice(0, -INVALID_MARK.length) : null);
+import { COMMA_PROBLEM, decimalOf, scaleDecimal } from "../abi";
 
 /** True for a whole number in decimal text, as the form stores it. */
 export const isWholeNumber = (raw: string) => /^-?\d+$/.test(raw.trim());
@@ -36,6 +23,37 @@ export function rawToAmount(raw: string, decimals: number): string {
   const whole = digits.slice(0, digits.length - decimals);
   const fraction = decimals > 0 ? digits.slice(digits.length - decimals).replace(/0+$/, "") : "";
   return (negative ? "-" : "") + whole + (fraction ? `.${fraction}` : "");
+}
+
+/**
+ * The amount text of a stored integer (decimal or hex). Null for a stored text that is not an integer: such a
+ * text was typed in the ABI form for the raw number, and "1.5" there must not become 1.5 tokens here.
+ */
+export function storedToAmount(raw: string, decimals: number): string | null {
+  const normal = decimalOf(raw);
+  if (normal === "") return "";
+  return isWholeNumber(normal) ? rawToAmount(normal, decimals) : null;
+}
+
+/** Why a typed amount cannot be used, or null. An empty text is not a problem here. */
+export function amountProblem(text: string, decimals: number): string | null {
+  const trimmed = text.trim();
+  if (trimmed === "" || amountToRaw(trimmed, decimals) !== null) return null;
+  if (trimmed.includes(",")) return COMMA_PROBLEM;
+  if (/^-?0x/i.test(trimmed)) return "Enter a decimal number, not hex.";
+  return decimals === 0 ? "Enter a whole number." : `Enter a number with at most ${decimals} decimal places.`;
+}
+
+/**
+ * The field shows a word for the largest amount ("Unlimited"), and the user edits it like any text. The edit
+ * leaves the limit: what the user added is the new text ("5" typed, or a pasted "1.5"); a deletion gives "".
+ */
+export function leaveLimit(word: string, edited: string): string {
+  let start = 0;
+  while (start < word.length && start < edited.length && word[start] === edited[start]) start++;
+  let end = 0;
+  while (end < word.length - start && end < edited.length - start && word.at(-1 - end) === edited.at(-1 - end)) end++;
+  return edited.slice(start, edited.length - end).trim();
 }
 
 /** The largest value of an integer type: 2^256 − 1 for uint256, 2^127 − 1 for int128. Null for other types. */
@@ -89,6 +107,20 @@ export function rawToDuration(raw: string): { text: string; unitSeconds: number 
       return { text: (seconds / BigInt(unit.seconds)).toString(), unitSeconds: unit.seconds };
   }
   return { text: seconds.toString(), unitSeconds: 1 };
+}
+
+/** The duration of a stored integer, or null for a stored text that is not an integer (see storedToAmount). */
+export function storedToDuration(raw: string): { text: string; unitSeconds: number } | null {
+  const normal = decimalOf(raw);
+  if (normal === "") return { text: "", unitSeconds: 1 };
+  return isWholeNumber(normal) ? rawToDuration(normal) : null;
+}
+
+/** Why a typed duration cannot be used, or null. */
+export function durationProblem(text: string, unitSeconds: number): string | null {
+  const trimmed = text.trim();
+  if (trimmed === "" || durationToRaw(trimmed, unitSeconds) !== null) return null;
+  return trimmed.includes(",") ? COMMA_PROBLEM : "Enter a number that gives whole seconds.";
 }
 
 /* ------------------------------------------------------------------ dates */

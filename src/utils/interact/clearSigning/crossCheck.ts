@@ -1,13 +1,18 @@
 /**
  * The second encoder. viem builds the calldata from the verified ABI. The clear signing SDK builds it again
- * from the descriptor's own signature. The page sends only if both give the same bytes, so a bug in one
- * encoder, or a descriptor with a wrong signature, cannot reach the wallet unnoticed.
+ * from the descriptor's own signature. The page sends only if both give the same bytes.
+ *
+ * This guards against a bug in one of the two encoders. It does not guard against a wrong descriptor: both encode
+ * the same values, with a signature that `linkModel` already compared with the verified ABI.
  */
-import type { InputModel } from "@ethereum-sourcify/clear-signing/builder";
+import type { BuildInputError, InputModel } from "@ethereum-sourcify/clear-signing/builder";
 import { type AbiParam, type FormValue, arrayOf, elementParam } from "../abi";
-import type { SigParam } from "./signature";
+import { type PathStep, type SigParam, resolvePath } from "./signature";
 
-type BuildCalldata = (model: InputModel, values: Record<string, unknown>) => { data: string } | { errors: unknown[] };
+type BuildCalldata = (
+  model: InputModel,
+  values: Record<string, unknown>
+) => { data: string } | { errors: BuildInputError[] };
 
 function toSdkValue(sig: SigParam, param: AbiParam, value: FormValue | undefined): unknown {
   if (arrayOf(param.type)) {
@@ -39,7 +44,18 @@ export function toSdkValues(inputs: SigParam[], params: AbiParam[], values: Form
   return Object.fromEntries(inputs.map((sig, i) => [sig.name, toSdkValue(sig, params[i], values[i])]));
 }
 
-export type CrossCheck = { ok: true } | { ok: false; detail: string };
+/** A value that the SDK does not accept. `steps`: where it is in the form; null if it belongs to no single input. */
+export interface RefusedValue {
+  steps: PathStep[] | null;
+  message: string;
+}
+
+export type CrossCheck =
+  | { status: "ok" }
+  /** The SDK did not encode: it does not accept a value. Normal validation, shown at the input. */
+  | { status: "refused"; values: RefusedValue[] }
+  /** Both encoded, with different bytes. One of them is wrong: nothing may be sent. */
+  | { status: "mismatch" };
 
 /** Encodes the same values with the SDK and compares with the calldata of viem. */
 export function crossCheck(
@@ -54,16 +70,19 @@ export function crossCheck(
   try {
     result = build(model, toSdkValues(inputs, params, values));
   } catch (error) {
-    return { ok: false, detail: error instanceof Error ? error.message : String(error) };
-  }
-  if ("errors" in result) {
-    const first = result.errors[0] as { path?: string; message?: string } | undefined;
     return {
-      ok: false,
-      detail: `the SDK refused the values${first?.message ? `: ${first.path} ${first.message}` : ""}`,
+      status: "refused",
+      values: [{ steps: null, message: error instanceof Error ? error.message : String(error) }],
     };
   }
-  return result.data.toLowerCase() === viemCalldata.toLowerCase()
-    ? { ok: true }
-    : { ok: false, detail: "the calldata of the two encoders is different" };
+  if ("errors" in result) {
+    return {
+      status: "refused",
+      values: result.errors.map((error) => ({
+        steps: error.path ? resolvePath(inputs, error.path) : null,
+        message: error.message,
+      })),
+    };
+  }
+  return { status: result.data.toLowerCase() === viemCalldata.toLowerCase() ? "ok" : "mismatch" };
 }

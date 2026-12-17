@@ -1,9 +1,9 @@
 /**
  * Browser wallets for the "Read / Write Contract" section. Wallets are found with EIP-6963 (each
  * installed wallet announces its name and icon); `window.ethereum` is the fallback for old wallets.
- * Sending and waiting for the receipt use viem. Browser wallets only: no WalletConnect.
+ * The wait for the receipt uses viem. Browser wallets only: no WalletConnect.
  */
-import { type EIP1193Provider, BaseError, createPublicClient, createWalletClient, custom, numberToHex } from "viem";
+import { type EIP1193Provider, BaseError, createPublicClient, custom, numberToHex } from "viem";
 import type { CallError } from "./types";
 
 export interface WalletInfo {
@@ -164,14 +164,18 @@ export async function sendTransaction(
 ): Promise<SendResult> {
   const walletChain = Number.parseInt((await provider.request({ method: "eth_chainId" })) as string, 16);
   if (walletChain !== chainId) throw new WrongChainError(walletChain);
-  const wallet = createWalletClient({ transport: custom(provider) });
-  const hash = await wallet.sendTransaction({
-    account: tx.from as `0x${string}`,
-    to: tx.to as `0x${string}`,
-    data: tx.data as `0x${string}`,
-    value: tx.value,
-    // The chain was checked just above; viem's own check would need a full chain definition
-    chain: null,
+  // Straight to the wallet, not through viem's wallet client: that one replaces the wallet's error text with its
+  // own, and after some errors it asks the wallet a second time (with wallet_sendTransaction)
+  const hash = await provider.request({
+    method: "eth_sendTransaction",
+    params: [
+      {
+        from: tx.from as `0x${string}`,
+        to: tx.to as `0x${string}`,
+        data: tx.data as `0x${string}`,
+        value: numberToHex(tx.value),
+      },
+    ],
   });
   onHash(hash);
   try {

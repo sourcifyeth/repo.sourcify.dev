@@ -20,8 +20,7 @@ import {
   walletError,
 } from "@/utils/interact/wallet";
 import { useSources } from "./DataSources";
-import { plainChainName } from "./FunctionPanel";
-import { buttonPrimary, buttonSecondary } from "./ui";
+import { buttonSecondary, plainChainName } from "./ui";
 
 /** The short terms of use of this feature (src/app/write-contract-terms) */
 export const TERMS_PATH = "/write-contract-terms";
@@ -197,27 +196,27 @@ function WalletIcon({ wallet }: { wallet: WalletInfo }) {
 }
 
 /**
- * The connect button. A click shows the browser wallets that the page found
- * (EIP-6963: each installed wallet extension announces its name and icon).
- * There is no QR code and no WalletConnect: browser wallets only.
+ * Opens and closes a wallet list. There are two entry points with the same list: the button at the top right,
+ * and the button of a write function in a card. The list opens with the focus on its first entry; Escape gives
+ * the focus back to the button.
  */
-export function ConnectWallet({
-  primary = false,
-  label = "Connect wallet",
-  align = "left",
-}: {
-  primary?: boolean;
-  label?: string;
-  align?: "left" | "right";
-}) {
-  const { wallets, connect } = useWallet();
+export function useWalletPicker() {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const list = listRef.current;
+    (list?.querySelector("button") ?? list)?.focus({ preventScroll: true });
+    const isInside = (target: EventTarget | null) =>
+      [buttonRef.current, listRef.current].some((element) => element?.contains(target as Node));
+    const onDown = (e: MouseEvent) => !isInside(e.target) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -226,57 +225,83 @@ export function ConnectWallet({
     };
   }, [open]);
 
+  return { open, setOpen, buttonRef, listRef };
+}
+
+/**
+ * The browser wallets that the page found (EIP-6963: each installed wallet extension announces its name and
+ * icon). There is no QR code and no WalletConnect: browser wallets only.
+ */
+export function WalletList({
+  picker,
+  className = "",
+}: {
+  picker: ReturnType<typeof useWalletPicker>;
+  className?: string;
+}) {
+  const { wallets, connect } = useWallet();
   return (
-    <div ref={ref} className="relative min-w-0">
+    <div
+      ref={picker.listRef}
+      tabIndex={-1}
+      role="group"
+      aria-label="Connect a wallet"
+      className={`rounded-lg border border-gray-200 bg-white p-2 focus:outline-none ${className}`}
+    >
+      {wallets.length === 0 ? (
+        <p className="px-1 py-1 text-sm text-gray-700">
+          No browser wallet found. Install a wallet extension in this browser, then load the page again. You can still
+          fill the form and copy the calldata.
+        </p>
+      ) : (
+        <>
+          <p className="px-1 pb-1 text-xs text-gray-500">Wallets found in this browser</p>
+          <ul className="space-y-1">
+            {wallets.map((wallet) => (
+              <li key={wallet.uuid}>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    picker.setOpen(false);
+                    await connect(wallet);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-gray-900 hover:bg-cerulean-blue-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-cerulean-blue-500"
+                >
+                  <WalletIcon wallet={wallet} />
+                  {wallet.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="px-1 pt-1.5 text-xs leading-4 text-gray-500">
+            By connecting a wallet, you agree to the{" "}
+            <Link href={TERMS_PATH} target="_blank" className="underline">
+              Terms of use
+            </Link>{" "}
+            for Read/Write Contract.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The connect button at the top right, with the wallet list as a popover. */
+function ConnectWallet() {
+  const picker = useWalletPicker();
+  return (
+    <div className="relative min-w-0">
       <button
+        ref={picker.buttonRef}
         type="button"
-        className={primary ? buttonPrimary : buttonSecondary}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        className={buttonSecondary}
+        aria-expanded={picker.open}
+        onClick={() => picker.setOpen(!picker.open)}
       >
         <IoWalletOutline className="h-4 w-4" />
-        {label}
+        Connect wallet
       </button>
-      {open && (
-        <div
-          className={`absolute top-full z-30 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-2 shadow-lg ${align === "right" ? "right-0" : "left-0"}`}
-        >
-          {wallets.length === 0 ? (
-            <p className="px-1 py-1 text-sm text-gray-700">
-              No browser wallet found. Install a wallet extension in this browser, then load the page again. You can
-              still fill the form and copy the calldata.
-            </p>
-          ) : (
-            <>
-              <p className="px-1 pb-1 text-xs text-gray-500">Wallets found in this browser</p>
-              <ul className="space-y-1">
-                {wallets.map((wallet) => (
-                  <li key={wallet.uuid}>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setOpen(false);
-                        await connect(wallet);
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-gray-900 hover:bg-cerulean-blue-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-cerulean-blue-500"
-                    >
-                      <WalletIcon wallet={wallet} />
-                      {wallet.name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <p className="px-1 pt-1.5 text-xs leading-4 text-gray-500">
-                By connecting a wallet, you agree to the{" "}
-                <Link href={TERMS_PATH} target="_blank" className="underline">
-                  Terms of use
-                </Link>{" "}
-                for Read / Write Contract.
-              </p>
-            </>
-          )}
-        </div>
-      )}
+      {picker.open && <WalletList picker={picker} className="absolute right-0 top-full z-30 mt-1 w-64 shadow-lg" />}
     </div>
   );
 }
@@ -284,7 +309,7 @@ export function ConnectWallet({
 /** The wallet state as one toolbar control: connect, connected address, or wrong network. */
 export function WalletChip({ chainName }: { chainName: string }) {
   const { connection, ready, switchChain, disconnect } = useWallet();
-  if (!connection) return <ConnectWallet align="right" />;
+  if (!connection) return <ConnectWallet />;
   if (!ready)
     return (
       <span className="inline-flex min-w-0 items-center gap-1">

@@ -2,16 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { DisplayModel, ExternalDataProvider } from "@ethereum-sourcify/clear-signing";
+import { intentText } from "@/utils/interact/clearSigning/link";
 import { type PreviewTransaction, walletPreview } from "@/utils/interact/clearSigning/registry";
 import { readTokenInfo } from "@/utils/interact/clearSigning/token";
 import type { TokenStandard } from "@/utils/interact/clearSigning/tokenStandard";
 import { useSources } from "./DataSources";
 
 /**
- * The round-trip check of a clear signing form. The page takes the calldata that it built and runs it through
+ * The round-trip check of a clear signing form (it catches a wrong conversion by this page, not a wrong descriptor:
+ * both directions use the same one). The page takes the calldata that it built and runs it through
  * the forward direction of the same descriptor (`format()` of the SDK): the result is what a wallet with clear
  * signing shows for this transaction. If "1.5" in the form does not come back as "1.5 USDT" here, the user sees
- * it before they sign. If the SDK cannot format the calldata fully, the block does not show.
+ * it before they sign. While a new check runs, the last result stays, dimmed, so that the buttons under it do not
+ * move. If the SDK cannot format the calldata fully, one line says that there is no preview.
  */
 export default function WalletPreview({ tx, standard }: { tx: PreviewTransaction; standard: TokenStandard | null }) {
   const sources = useSources();
@@ -54,14 +57,26 @@ export default function WalletPreview({ tx, standard }: { tx: PreviewTransaction
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds every field of the transaction
   }, [key, provider]);
 
-  const display = shown?.key === key ? shown.display : null;
-  if (!display) return null;
-  const intent = typeof display.intent === "string" ? display.intent : null;
-  const rows = (display.fields ?? []).flatMap((field) => ("fields" in field ? field.fields : [field]));
-  if (!intent && rows.length === 0) return null;
+  const current = shown?.key === key;
+  const display = shown?.display;
+  const intent = intentText(display?.intent);
+  const rows = (display?.fields ?? []).flatMap((field) => ("fields" in field ? field.fields : [field]));
+
+  if (!shown || (!intent && rows.length === 0)) {
+    return (
+      <p className="mt-2 border-t border-gray-200 pt-2 text-gray-500">
+        {shown && current
+          ? "No wallet preview: the clear signing SDK cannot show this transaction in full."
+          : "Checking what a wallet shows…"}
+      </p>
+    );
+  }
 
   return (
-    <div className="mt-2 border-t border-gray-200 pt-2">
+    <div
+      aria-busy={!current}
+      className={`mt-2 border-t border-gray-200 pt-2 transition-opacity motion-reduce:transition-none ${current ? "" : "opacity-50"}`}
+    >
       <p className="text-gray-500">
         Your wallet should show{intent ? ":" : " these values:"}{" "}
         {intent && <span className="font-medium text-gray-900">{intent}</span>}

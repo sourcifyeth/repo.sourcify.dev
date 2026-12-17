@@ -1,16 +1,18 @@
 "use client";
 
-import type { EIP1193Provider } from "viem";
+import { buildCalldata } from "@ethereum-sourcify/clear-signing/builder";
+import { type EIP1193Provider, getAddress } from "viem";
 import { copyText } from "@/utils/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FiExternalLink } from "react-icons/fi";
 import { IoCheckmarkCircle, IoRefresh } from "react-icons/io5";
 import CopyToClipboard from "@/components/CopyToClipboard";
 import {
+  COMMA_PROBLEM,
   type Fn,
   type FormValue,
-  arrayOf,
   checkForm,
+  countOf,
   emptyValue,
   encodeCall,
   groupDigits,
@@ -19,7 +21,6 @@ import {
   shiftDecimal,
 } from "@/utils/interact/abi";
 import { crossCheck } from "@/utils/interact/clearSigning/crossCheck";
-import { sdkBuildCalldata } from "@/utils/interact/clearSigning/registry";
 import { decodeRevert } from "@/utils/interact/decode";
 import { proxyAdmin } from "@/utils/interact/proxyAdmin";
 import { readFunction } from "@/utils/interact/read";
@@ -34,11 +35,12 @@ import {
 } from "@/utils/interact/wallet";
 import { GapNote, Provenance, SourcesFailed, useSources } from "./DataSources";
 import DescriptorForm from "./DescriptorForm";
+import { FieldProblemsProvider, useFieldProblems } from "./FormProblems";
 import ParamField, { Field } from "./ParamField";
 import { ErrorBox, RawData, ValueTree } from "./ResultView";
 import type { ClearSigning } from "./useClearSigning";
 import WalletPreview from "./WalletPreview";
-import { useWallet } from "./Wallet";
+import { WalletList, useWallet, useWalletPicker } from "./Wallet";
 import {
   Spinner,
   buttonGhost,
@@ -47,6 +49,7 @@ import {
   buttonSecondary,
   buttonSmall,
   inputClass,
+  plainChainName,
   selectClass,
   textareaClass,
 } from "./ui";
@@ -60,7 +63,7 @@ interface FunctionPanelProps {
   clear?: ClearSigning;
   /**
    * Which form the user wants for a function with a descriptor. The switch is in the card, on the line of
-   * the selector and "Show Docs" (see Row in FunctionList). Both forms edit the same values.
+   * the selector and "Show Docs" (see FunctionCard). Both forms edit the same values.
    */
   wantedForm: FormKind;
   onFormChange: (form: FormKind) => void;
@@ -92,35 +95,43 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
   const read = isRead(fn);
   const payable = fn.mutability === "payable";
   const check = checkForm(fn.inputs, values);
+  const [problems, reportProblem] = useFieldProblems();
+  // "Reset" builds the fields again: a text that is not a value yet lives in its field, not in `values`
+  const [formRun, setFormRun] = useState(0);
   const wei = ethText.trim() === "" ? "0" : scaleDecimal(ethText, ETH_UNITS[ethUnit]);
   const valueError = wei === null || wei.startsWith("-");
   // The value in the chain's own currency (ETH on Ethereum), not in wei
   const nativeSymbol = sources.chain?.nativeCurrency?.symbol ?? "ETH";
   const nativeAmount = `${shiftDecimal(wei ?? "0", 18)} ${nativeSymbol}`;
-  const ready = check.missing === 0 && check.invalid === 0 && !valueError;
+  const ready =
+    check.missing === 0 && check.invalid === 0 && !valueError && problems.wrong === 0 && problems.locked === 0;
   const calldata = ready ? encodeCall(fn, values) : null;
   // The clear signing form sends only if the SDK's encoder gives the same bytes as viem (see crossCheck.ts)
   const encoders = useMemo(
     () =>
       clear && formKind === "clear" && calldata
-        ? crossCheck(clear.link.model, clear.link.inputs, fn.inputs, values, calldata, sdkBuildCalldata)
+        ? crossCheck(clear.link.model, clear.link.inputs, fn.inputs, values, calldata, buildCalldata)
         : null,
     [clear, formKind, calldata, fn.inputs, values]
   );
-  const encodersDisagree = encoders !== null && !encoders.ok;
+  const encodersDisagree = encoders?.status === "mismatch";
+  const refused = encoders?.status === "refused" ? encoders.values : [];
+  // "ok" or no check at all (the ABI form has only viem)
+  const mayUse = ready && !encodersDisagree && refused.length === 0;
   // An unconfirmed transaction counts as busy: Write stays off, so that the same transaction is not sent twice
   const busy = loading || tx.step === "wallet" || tx.step === "pending" || tx.step === "unconfirmed";
-  // A struct or list result, and the two answers of a mismatch, may use the full width; everything else keeps the form's right edge
-  const wideResult =
-    outcome?.status === "success" &&
-    (outcome.check === "mismatch" || fn.outputs.some((output) => output.type === "tuple" || !!arrayOf(output.type)));
 
+  const wrong = check.invalid + problems.wrong + (valueError ? 1 : 0) + refused.length;
+  // A field with an unusable text stores an empty value: it counts as wrong, not as empty
+  const missing = Math.max(0, check.missing - problems.wrong);
   const notReady =
-    check.invalid > 0 || valueError
-      ? `${check.invalid + (valueError ? 1 : 0)} ${check.invalid + (valueError ? 1 : 0) === 1 ? "field has" : "fields have"} a problem`
-      : check.missing > 0
-        ? `${check.missing} ${check.missing === 1 ? "field is" : "fields are"} empty`
-        : null;
+    wrong > 0
+      ? `${countOf(wrong, "field has", "fields have")} a problem`
+      : missing > 0
+        ? `${countOf(missing, "field is", "fields are")} empty`
+        : problems.locked > 0
+          ? "Waiting for the decimals of the token"
+          : null;
 
   // A read asks the selected endpoints (two if possible). It sends no sender: the connected wallet's
   // address would go to the public RPCs for nothing. Only a transparent proxy's own functions read as its admin.
@@ -182,6 +193,22 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
       ? { step: "failed", error: { kind: "reverted-onchain", hash: mined.hash, block: mined.block } }
       : { step: "confirmed", hash: mined.hash, block: mined.block, gasUsed: mined.gasUsed };
 
+  const picker = useWalletPicker();
+  const submitRef = useRef<HTMLButtonElement>(null);
+  // Connected with the list in this card: the list and its button go away, so the focus goes to the next step
+  const connected = !!wallet.connection;
+  const pickedHere = useRef(false);
+  if (picker.open) pickedHere.current = true;
+  useEffect(() => {
+    if (connected && pickedHere.current) submitRef.current?.focus();
+    pickedHere.current = false;
+  }, [connected]);
+  const switchedAt = useRef(0);
+  const switchChain = async () => {
+    await wallet.switchChain();
+    switchedAt.current = Date.now();
+  };
+
   // The wallet that sent the last transaction: an unconfirmed one is watched through it
   const sentWith = useRef<EIP1193Provider | null>(null);
   // Each send gets a number. "Dismiss" moves the number on, so that a late answer of an old send is ignored
@@ -235,6 +262,7 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
   const reset = () => {
     setValues(fn.inputs.map(emptyValue));
     setEthText("");
+    setFormRun((run) => run + 1);
     setOutcome(null);
     if (!["wallet", "pending", "unconfirmed"].includes(tx.step)) setTx({ step: "idle" });
   };
@@ -276,7 +304,7 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
             inputMode="decimal"
             autoComplete="off"
             value={ethText}
-            placeholder="0"
+            placeholder={ethUnit === "wei" ? "0" : "0.0"}
             aria-invalid={valueError}
             onChange={(e) => setEthText(e.target.value)}
             className={`${inputClass} ${valueError ? "border-red-400" : "border-gray-300"}`}
@@ -294,9 +322,11 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
         </div>
         {valueError ? (
           <p className="mt-1 text-sm leading-5 text-red-700">
-            {ethUnit === "wei"
-              ? "Enter a whole number of wei."
-              : `Enter a positive amount with at most ${ETH_UNITS[ethUnit]} decimal places.`}
+            {ethText.includes(",")
+              ? COMMA_PROBLEM
+              : ethUnit === "wei"
+                ? "Enter a whole number of wei."
+                : `Enter a positive amount with at most ${ETH_UNITS[ethUnit]} decimal places.`}
           </p>
         ) : (
           ethText.trim() !== "" && (
@@ -310,20 +340,21 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
   );
 
   return (
-    // One width (42rem) for the whole open function: the docs (see Row in FunctionList), the form, the preview
+    // One width (42rem) for the whole open function: the docs (see FunctionCard), the form, the preview
     // and the result. It keeps the left and right edges in line.
     <div className="flex min-w-0 flex-col gap-6 *:max-w-2xl">
       <form
         className="flex flex-col gap-5"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!ready || busy || encodersDisagree) return;
+          // A double click on "Switch to …" must not reach the Write button that takes its place
+          if (!mayUse || busy || Date.now() - switchedAt.current < 600) return;
           if (read) call();
           else send();
         }}
       >
         {/* What the function does, in the words of its ERC-7730 descriptor: the heading of the form */}
-        {clear?.link.intent && (
+        {clear?.link.intent && formKind === "clear" && (
           <p className="pt-2 text-lg leading-7 text-gray-900">
             <span className="text-gray-500">Action:</span> <span className="font-semibold">{clear.link.intent}</span>
           </p>
@@ -338,35 +369,40 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
             {clear && formKind === "clear" && (
               <p className="mb-4 border-b border-gray-300 pb-1.5 text-lg leading-7 text-gray-500">Fields</p>
             )}
-            <div className="flex min-w-0 flex-col gap-5">
-              {clear && formKind === "clear" ? (
-                <DescriptorForm
-                  link={clear.link}
-                  source={clear.source}
-                  fn={fn}
-                  ctx={ctx}
-                  values={values}
-                  setValues={setValues}
-                  valueField={valueField}
-                />
-              ) : (
-                <>
-                  {fn.inputs.map((input, index) => (
-                    <ParamField
-                      key={index}
-                      param={input}
-                      value={values[index]}
-                      onChange={(next) =>
-                        setValues((current) => current.map((value, i) => (i === index ? next : value)))
-                      }
-                      doc={fn.paramDocs[input.name]}
-                      fallbackName={`input ${index}`}
-                    />
-                  ))}
-                  {payable && valueField()}
-                </>
-              )}
-            </div>
+            <FieldProblemsProvider value={reportProblem}>
+              <div key={formRun} className="flex min-w-0 flex-col gap-5">
+                {clear && formKind === "clear" ? (
+                  <DescriptorForm
+                    link={clear.link}
+                    source={clear.source}
+                    fn={fn}
+                    ctx={ctx}
+                    values={values}
+                    setValues={setValues}
+                    refused={refused}
+                    valueField={valueField}
+                  />
+                ) : (
+                  <>
+                    {fn.inputs.map((input, index) => (
+                      <ParamField
+                        key={index}
+                        param={input}
+                        value={values[index]}
+                        onChange={(next) =>
+                          setValues((current) => current.map((value, i) => (i === index ? next : value)))
+                        }
+                        doc={fn.paramDocs[input.name]}
+                        fallbackName={`input ${index}`}
+                        // A single struct is the whole form: it would be odd to hide it behind a closed bar
+                        defaultOpen={fn.inputs.length === 1 && input.type === "tuple"}
+                      />
+                    ))}
+                    {payable && valueField()}
+                  </>
+                )}
+              </div>
+            </FieldProblemsProvider>
           </div>
         )}
 
@@ -431,8 +467,8 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
             <p className="font-medium">The two encoders disagree, so Write is off for this form.</p>
             <p className="mt-0.5">
               The page builds the calldata two times: with viem from the verified ABI, and with the clear signing SDK
-              from the descriptor. For these values {encoders && !encoders.ok ? encoders.detail : "they differ"}. Use
-              the ABI form to continue.
+              from the descriptor. For these values the two results are different, so one of them is wrong. Use the ABI
+              form to continue.
             </p>
             <button type="button" className={`${buttonSmall} mt-2`} onClick={() => onFormChange("abi")}>
               Switch to the ABI form
@@ -442,7 +478,7 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
 
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {read ? (
-            <button type="submit" className={buttonOutline} disabled={!ready || busy || sources.selected.length === 0}>
+            <button type="submit" className={buttonOutline} disabled={!mayUse || busy || sources.selected.length === 0}>
               {loading && <Spinner className="h-3.5 w-3.5" />}
               {sources.status === "loading"
                 ? "Loading data sources…"
@@ -453,23 +489,24 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
                     : "Read"}
             </button>
           ) : !wallet.connection ? (
-            // One place to connect: the wallet button at the top right of the list. Here the button only says
-            // what is missing. It is disabled, so its tooltip is on the wrapper.
-            <span
-              className="inline-flex"
-              data-tooltip-id="global-tooltip"
-              data-tooltip-content="Connect a wallet at the top right of the list to write"
+            <button
+              // Each state has its own button (key): with one shared element, a click on "Switch to …" could turn it
+              // into the submit button while the click still runs, and send the transaction
+              key="connect"
+              ref={picker.buttonRef}
+              type="button"
+              className={buttonPrimary}
+              aria-expanded={picker.open}
+              onClick={() => picker.setOpen(!picker.open)}
             >
-              <button type="button" className={buttonPrimary} disabled>
-                Connect wallet
-              </button>
-            </span>
+              Connect wallet
+            </button>
           ) : !wallet.ready ? (
-            <button type="button" className={buttonPrimary} onClick={wallet.switchChain}>
+            <button key="switch" type="button" className={buttonPrimary} onClick={switchChain}>
               Switch to {plainChainName(ctx.chainName)}
             </button>
           ) : (
-            <button type="submit" className={buttonPrimary} disabled={!ready || busy || encodersDisagree}>
+            <button key="write" ref={submitRef} type="submit" className={buttonPrimary} disabled={!mayUse || busy}>
               {busy && <Spinner className="h-3.5 w-3.5" />}
               {tx.step === "wallet"
                 ? "Confirm in your wallet…"
@@ -500,11 +537,17 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
               Reset
             </button>
           )}
-          {notReady && <span className="hidden text-sm text-gray-500 sm:inline">{notReady}</span>}
-          {!read && wallet.connection && !wallet.ready && (
-            <span className="text-sm text-yellow-700">Your wallet is on another network.</span>
-          )}
+          {notReady && <span className="text-sm text-gray-500">{notReady}</span>}
+          {/* The box after a stopped send says the same: not twice */}
+          {!read &&
+            wallet.connection &&
+            !wallet.ready &&
+            !(tx.step === "failed" && tx.error.kind === "wrong-chain") && (
+              <span className="text-sm text-yellow-700">Your wallet is on another network.</span>
+            )}
         </div>
+        {/* In the flow of the card, not a popover: the card cuts off what is outside of it */}
+        {!read && !wallet.connection && picker.open && <WalletList picker={picker} className="-mt-2 max-w-xs" />}
 
         {noSource && (
           <div className="rounded-md border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-900">
@@ -522,17 +565,25 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
         )}
       </form>
 
-      {/* Everything after the form: the result. A struct result can be as wide as the box. */}
+      {/* For screen readers: errors and transaction notes announce themselves, a result does not */}
+      <p role="status" className="sr-only">
+        {read && !loading && outcome?.status === "success"
+          ? `The read of ${fn.name} finished. The result follows.`
+          : ""}
+      </p>
+
+      {/* Everything after the form: the result. A container for its size: see ValueTree. */}
       <div
         ref={resultRef}
         // An old result does not stay under the "No data source" note
         hidden={noSource}
-        className={`${wideResult ? "max-w-none!" : ""} scroll-my-3 space-y-3 empty:hidden`}
+        className="@container scroll-my-3 space-y-3 empty:hidden"
       >
         {readAs && outcome && (
           <p className="text-sm leading-5 text-gray-600">
-            Read as the proxy admin <span className="font-mono text-[13px]">{readAs}</span>. This proxy answers its own
-            functions only for its admin; for anyone else it forwards the call to the implementation.
+            Read as the proxy admin <span className="break-all font-mono text-[13px]">{getAddress(readAs)}</span>. This
+            proxy answers its own functions only for its admin; for anyone else it forwards the call to the
+            implementation.
           </p>
         )}
         {/* Read result */}
@@ -627,7 +678,7 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
             <SourcesFailed sources={outcome.error.sources} onRetry={() => call()} />
           ) : (
             <div className="space-y-2">
-              <ErrorBox error={outcome.error} chainName={ctx.chainName} onRetry={() => call()} />
+              <ErrorBox error={outcome.error} chainName={ctx.chainName} onRetry={() => call()} isOld={loading} />
               {isProxyOwn &&
                 !readAs &&
                 ["unknown-revert", "custom-error", "revert-string"].includes(outcome.error.kind) && (
@@ -777,6 +828,3 @@ function outputLabel(fn: Fn, i: number): { name: string; doc?: string } {
   if (match) return { name: match[1], doc: match[2] };
   return { name: fallback, doc };
 }
-
-/** "Ethereum Mainnet (1)" → "Ethereum Mainnet": the same name on every button and note */
-export const plainChainName = (name: string) => name.replace(/ \(\d+\)$/, "");

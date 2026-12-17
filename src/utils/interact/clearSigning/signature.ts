@@ -5,6 +5,8 @@
  *
  * A descriptor has its own argument names. They can differ from the names in the verified ABI
  * (`_to` and `to`), so the page links a descriptor field to a form input by position, not by name.
+ *
+ * Workaround until the SDK exports the parsed inputs of a model (see link.ts).
  */
 
 /** One parameter of a descriptor signature. */

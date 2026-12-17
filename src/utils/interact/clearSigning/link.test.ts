@@ -15,7 +15,17 @@ import {
   functionsOf,
   resolverOptions,
 } from "./fixtures";
-import { type LinkedItem, linkModel, linkModels, paramAt, tokenAddressOf, valueAt, withValueAt } from "./link";
+import {
+  type LinkedItem,
+  clearAmountsOfChangedTokens,
+  intentText,
+  linkModel,
+  linkModels,
+  paramAt,
+  tokenAddressOf,
+  valueAt,
+  withValueAt,
+} from "./link";
 import { parseSignature } from "./signature";
 
 const modelsOf = async (chainId: number, address: string, standard?: "erc20" | "erc721") =>
@@ -244,7 +254,9 @@ describe("the two encoders", () => {
     it(`give the same calldata: ${name}`, async () => {
       const linked = linkModels(await modelsOf(chainId, address), [fn]).get(fn.id)!;
       const calldata = encodeCall(fn, values)!;
-      expect(crossCheck(linked.model, linked.inputs, fn.inputs, values, calldata, buildCalldata)).toEqual({ ok: true });
+      expect(crossCheck(linked.model, linked.inputs, fn.inputs, values, calldata, buildCalldata)).toEqual({
+        status: "ok",
+      });
     });
   }
 
@@ -263,7 +275,7 @@ describe("the two encoders", () => {
   });
 
   it("catches a descriptor that writes `uint` for `uint256`", () => {
-    // SDK 0.4.0 takes the selector from the text of the signature as it is: for `f(uint amount)` it gives the
+    // SDK 0.4.2 takes the selector from the text of the signature as it is: for `f(uint amount)` it gives the
     // selector of "f(uint)", not of "f(uint256)". The model of such a descriptor then matches no function (no
     // clear signing form). If it ever did, the two encoders would disagree, and nothing would be sent.
     const abi = [{ type: "function", name: "f", inputs: [{ type: "uint256", name: "amount" }], outputs: [] }];
@@ -271,13 +283,10 @@ describe("the two encoders", () => {
     const model: InputModel = { signature: "f(uint amount)", selector: fn.selector, fields: [] };
     const link = linkModel({ ...model, fields: [{ label: "amount", path: "amount", type: "uint256" }] }, fn)!;
     const calldata = encodeCall(fn, ["1"])!;
-    expect(crossCheck(model, link.inputs, fn.inputs, ["1"], calldata, buildCalldata)).toEqual({
-      ok: false,
-      detail: "the calldata of the two encoders is different",
-    });
+    expect(crossCheck(model, link.inputs, fn.inputs, ["1"], calldata, buildCalldata)).toEqual({ status: "mismatch" });
     expect(
       crossCheck({ ...model, signature: "f(uint256 amount)" }, link.inputs, fn.inputs, ["1"], calldata, buildCalldata)
-    ).toEqual({ ok: true });
+    ).toEqual({ status: "ok" });
   });
 
   it("gives the same calldata for nested lists, fixed lists, and arguments without a name", () => {
@@ -351,32 +360,77 @@ describe("the two encoders", () => {
         encodeCall(fn, values)!,
         buildCalldata
       );
-      expect(check, signature).toEqual({ ok: true });
+      expect(check, signature).toEqual({ status: "ok" });
     }
   });
 
-  it("reports different calldata, and values that the SDK refuses", async () => {
+  it("tells different calldata (an alarm) from values that the SDK refuses (normal validation)", async () => {
     const fn = functionOf(ABIS.token, "approve");
     const linked = linkModels(await modelsOf(1, USDT), [fn]).get(fn.id)!;
     const values: FormValue[] = [SPENDER, "1500000"];
     const calldata = encodeCall(fn, values)!;
     const check = (build: Parameters<typeof crossCheck>[5], data = calldata) =>
       crossCheck(linked.model, linked.inputs, fn.inputs, values, data, build);
-    expect(check(() => ({ data: calldata.slice(0, -1) + "1" }))).toEqual({
-      ok: false,
-      detail: "the calldata of the two encoders is different",
-    });
-    expect(check(buildCalldata, calldata.slice(0, -2) + "00")).toMatchObject({ ok: false });
-    expect(check(() => ({ errors: [{ path: "_value", message: "Value does not fit uint256" }] }))).toEqual({
-      ok: false,
-      detail: "the SDK refused the values: _value Value does not fit uint256",
+    expect(check(() => ({ data: calldata.slice(0, -1) + "1" }))).toEqual({ status: "mismatch" });
+    expect(check(buildCalldata, calldata.slice(0, -2) + "00")).toEqual({ status: "mismatch" });
+    const refused = (path: string) => check(() => ({ errors: [{ path, code: "OUT_OF_RANGE", message: "Too large" }] }));
+    // The message goes to the input that the SDK names; an error on the whole call belongs to no input
+    expect(refused("_value")).toEqual({ status: "refused", values: [{ steps: [1], message: "Too large" }] });
+    expect(refused("")).toEqual({ status: "refused", values: [{ steps: null, message: "Too large" }] });
+    expect(crossCheck(linked.model, linked.inputs, fn.inputs, ["0x12", "1"], calldata, buildCalldata)).toMatchObject({
+      status: "refused",
+      values: [{ steps: [0], message: "Address must be 20 bytes" }],
     });
     expect(
       check(() => {
         throw new Error("boom");
       })
-    ).toEqual({ ok: false, detail: "boom" });
+    ).toEqual({ status: "refused", values: [{ steps: null, message: "boom" }] });
     // The case of the hex digits does not matter
-    expect(check(() => ({ data: calldata.toUpperCase().replace("0X", "0x") }))).toEqual({ ok: true });
+    expect(check(() => ({ data: calldata.toUpperCase().replace("0X", "0x") }))).toEqual({ status: "ok" });
+  });
+});
+
+describe("intentText", () => {
+  it("shows a text, and the parts of a structured intent in one line", () => {
+    expect(intentText(" Approve ")).toBe("Approve");
+    expect(intentText({ "Native Staking": "Withdraw", Rewards: "Consensus" })).toBe(
+      "Native Staking: Withdraw, Rewards: Consensus"
+    );
+    for (const nothing of [undefined, "", "  ", {}]) expect(intentText(nothing)).toBeUndefined();
+  });
+});
+
+describe("clearAmountsOfChangedTokens", () => {
+  it("clears only the amounts whose token changes", async () => {
+    const fn = functionOf(ABIS.router, "exactInputSingle");
+    const { items } = linkModels(await modelsOf(1, SWAP_ROUTER), [fn]).get(fn.id)!;
+    const before: FormValue[] = [[WETH, USDC, "3000", SPENDER, "1000000000000000000", "2500000", "0"]];
+    const withTokenIn = (token: string) =>
+      clearAmountsOfChangedTokens(items, before, withValueAt(before, [0, 0], token), SWAP_ROUTER);
+    // 1 WETH must not become 1,000,000,000,000 USDC
+    expect(withTokenIn(USDC)).toEqual([[USDC, USDC, "3000", SPENDER, "", "2500000", "0"]]);
+    // Also while the address is incomplete: the amount has no token then
+    expect(withTokenIn("0xA0b8")).toEqual([["0xA0b8", USDC, "3000", SPENDER, "", "2500000", "0"]]);
+    // The same address in another case is the same token; another field changes nothing
+    expect(withTokenIn(WETH.toLowerCase())).toEqual([[WETH.toLowerCase(), ...(before[0] as FormValue[]).slice(1)]]);
+    const fee = withValueAt(before, [0, 2], "500");
+    expect(clearAmountsOfChangedTokens(items, before, fee, SWAP_ROUTER)).toEqual(fee);
+  });
+
+  it("follows a token that is the last element of a list", async () => {
+    const fn = functionOf(ABIS.router, "swapExactTokensForTokens");
+    const { items } = linkModels(await modelsOf(1, SWAP_ROUTER), [fn]).get(fn.id)!;
+    const before: FormValue[] = ["1", "2", [WETH, USDC], SPENDER];
+    const after: FormValue[] = ["1", "2", [WETH, USDC, USDT], SPENDER];
+    expect(clearAmountsOfChangedTokens(items, before, after, SWAP_ROUTER)).toEqual(["1", "", after[2], SPENDER]);
+  });
+
+  it("keeps an amount whose token was not known before: it was not typed as a decimal amount", async () => {
+    const fn = functionOf(ABIS.router, "exactInputSingle");
+    const { items } = linkModels(await modelsOf(1, SWAP_ROUTER), [fn]).get(fn.id)!;
+    const before: FormValue[] = [["", "", "", "", "5", "", ""]];
+    const after = withValueAt(before, [0, 0], WETH);
+    expect(clearAmountsOfChangedTokens(items, before, after, SWAP_ROUTER)).toEqual(after);
   });
 });

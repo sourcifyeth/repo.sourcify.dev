@@ -13,7 +13,7 @@ export default function LoadingState() {
         priority
         className="h-12 w-12 animate-bounce motion-reduce:animate-none"
       />
-      <p className="mt-4 text-gray-600">Loading contract data...</p>
+      <p className="mt-4 text-gray-600">Loading contract data…</p>
     </div>
   );
 }

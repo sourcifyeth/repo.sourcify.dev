@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  amountProblem,
   amountToRaw,
   dateToRaw,
+  durationProblem,
   durationToRaw,
   enumIndex,
   enumOptions,
-  invalidRaw,
-  invalidText,
+  leaveLimit,
   maxOfType,
   rawToAmount,
   rawToDate,
   rawToDuration,
   reachesThreshold,
+  storedToAmount,
+  storedToDuration,
 } from "./parsers";
 
 describe("amounts", () => {
@@ -52,15 +55,54 @@ describe("amounts", () => {
     expect(reachesThreshold("abc", threshold)).toBe(false);
   });
 
-  it("marks text that cannot be a value, so that it is never sent", () => {
-    const raw = invalidRaw("0.0000001");
-    expect(/^-?\d+$/.test(raw)).toBe(false);
-    expect(invalidText(raw)).toBe("0.0000001");
-    expect(invalidText("1500000")).toBeNull();
+  it("shows a stored integer, decimal or hex, also a negative one", () => {
+    expect(storedToAmount("1500000", 6)).toBe("1.5");
+    expect(storedToAmount("0x16e360", 6)).toBe("1.5");
+    expect(storedToAmount("-1500000", 6)).toBe("-1.5");
+    expect(storedToAmount("-0x16e360", 6)).toBe("-1.5");
+    expect(storedToAmount("", 6)).toBe("");
+  });
+
+  it("does not take a text of the ABI form for an amount", () => {
+    // "1.5" typed for the raw number is wrong there. It must not become 1.5 tokens here
+    for (const text of ["1.5", "abc", "1,5", "0x"]) expect(storedToAmount(text, 6), text).toBeNull();
+  });
+
+  it("says what is wrong with a typed amount", () => {
+    for (const text of ["", " ", "1.5", "-1.5", "0.000001"]) expect(amountProblem(text, 6), text).toBeNull();
+    expect(amountProblem("0.0000001", 6)).toBe("Enter a number with at most 6 decimal places.");
+    expect(amountProblem("1.5", 0)).toBe("Enter a whole number.");
+    expect(amountProblem("0x10", 6)).toBe("Enter a decimal number, not hex.");
+    for (const text of ["1,5", "1,000", "1,000.5"])
+      expect(amountProblem(text, 6), text).toBe("Use a point as the decimal sign, and no commas.");
+  });
+
+  it("leaves the limit word with any edit", () => {
+    expect(leaveLimit("Unlimited", "Unlimite")).toBe(""); // Backspace
+    expect(leaveLimit("Unlimited", "nlimited")).toBe(""); // Delete at the start
+    expect(leaveLimit("Unlimited", "")).toBe(""); // Select all, Delete
+    expect(leaveLimit("Unlimited", "Unlimited5")).toBe("5"); // a digit at the end
+    expect(leaveLimit("Unlimited", "Unli5mited")).toBe("5"); // in the middle
+    expect(leaveLimit("Unlimited", "1.5")).toBe("1.5"); // select all, paste
+    expect(leaveLimit("All", "AlAll")).toBe("Al"); // a wrong text stays to be seen
   });
 });
 
 describe("durations", () => {
+  it("shows a stored number of seconds, decimal or hex, in the largest unit that fits", () => {
+    expect(storedToDuration("5400")).toEqual({ text: "90", unitSeconds: 60 });
+    expect(storedToDuration("0x1518")).toEqual({ text: "90", unitSeconds: 60 });
+    expect(storedToDuration("")).toEqual({ text: "", unitSeconds: 1 });
+    expect(storedToDuration("abc")).toBeNull();
+  });
+
+  it("says what is wrong with a typed duration", () => {
+    expect(durationProblem("1.5", 3600)).toBeNull();
+    expect(durationProblem("", 1)).toBeNull();
+    expect(durationProblem("1.5", 1)).toBe("Enter a number that gives whole seconds.");
+    expect(durationProblem("1,5", 3600)).toBe("Use a point as the decimal sign, and no commas.");
+  });
+
   it("turns a number of units into seconds", () => {
     expect(durationToRaw("90", 60)).toBe("5400");
     expect(durationToRaw("1.5", 3600)).toBe("5400");

@@ -2,7 +2,7 @@
 
 import type { Fn } from "@/utils/interact/abi";
 import { useDocsShown } from "./NatSpecDisplay";
-import { Selector, argumentList } from "./ui";
+import { BreakableName, Selector, argumentList } from "./ui";
 
 /** NatSpec text with `code` in backticks shown as code. */
 export function DocText({ text }: { text: string }) {
@@ -28,8 +28,9 @@ export const returnList = (fn: Fn) =>
     : fn.outputs.map((output) => `${output.type}${output.name ? ` ${output.name}` : ""}`).join(", ");
 
 /**
- * The text of a closed row: the function name only. Overloaded functions also show
- * their argument types, because only the types tell them apart.
+ * The name of a function in the title of its card. The full name always shows, on two lines if it is long.
+ * Overloaded functions also show their argument types, because only the types tell them apart; a closed card
+ * shows at most two lines of them.
  */
 export function FunctionName({
   fn,
@@ -45,11 +46,17 @@ export function FunctionName({
 }) {
   return (
     <span
-      className={`min-w-0 truncate ${mono ? "font-mono" : ""} ${size ?? (mono ? "text-[13px]" : "text-[15px]")}`}
+      className={`min-w-0 [overflow-wrap:anywhere] ${fn.overloaded && !bold ? "line-clamp-2" : ""} ${mono ? "font-mono" : ""} ${size ?? (mono ? "text-[13px]" : "text-[15px]")}`}
       title={fn.overloaded ? fn.signature : undefined}
     >
-      <span className={`text-gray-900 ${bold ? "font-semibold" : ""}`}>{fn.name}</span>
-      {fn.overloaded && <span className="font-mono text-xs text-gray-500">{argumentList(fn)}</span>}
+      <span className={`text-gray-900 ${bold ? "font-semibold" : ""}`}>
+        <BreakableName text={fn.name} />
+      </span>
+      {fn.overloaded && (
+        <span className="font-mono text-xs text-gray-500">
+          <BreakableName text={argumentList(fn)} />
+        </span>
+      )}
     </span>
   );
 }

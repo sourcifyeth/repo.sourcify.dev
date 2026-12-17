@@ -7,6 +7,7 @@ import {
   encodeCall,
   fromJson,
   leafError,
+  isIdName,
   scaledInput,
   toJson,
   unitProblem,
@@ -293,16 +294,20 @@ describe("integer units", () => {
     expect(scaledInput("", 18)).toBe("");
   });
 
-  it("refuses hex text with a unit, and makes the stored value invalid so that it is never sent unscaled", () => {
+  it("refuses hex text with a unit, and stores nothing, so that it is never sent unscaled", () => {
     expect(unitProblem("0x10", 18)).toMatch(/Hex \(0x…\) works only with wei/);
     expect(unitProblem("0x10", 0)).toBeNull();
-    const stored = scaledInput("0x10", 18);
-    expect(stored).not.toBe("0x10");
-    expect(leafError("uint256", stored)).not.toBeNull();
+    expect(scaledInput("0x10", 18)).toBe("");
   });
 
   it("explains too many decimal places", () => {
     expect(unitProblem("1.1234567", 6)).toBe("With ×10^6, enter at most 6 decimal places.");
     expect(unitProblem("1.5", 6)).toBeNull();
+    expect(unitProblem("1,5", 6)).toBe("Use a point as the decimal sign, and no commas.");
+  });
+
+  it("knows names of numbers that have no unit", () => {
+    for (const name of ["tokenId", "_tokenId", "token_id", "tokenID"]) expect(isIdName(name), name).toBe(true);
+    for (const name of ["amount", "tokenAmount", "deadline", ""]) expect(isIdName(name), name).toBe(false);
   });
 });

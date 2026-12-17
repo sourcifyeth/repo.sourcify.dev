@@ -273,7 +273,12 @@ export function DataSources({ compact = false }: { compact?: boolean }) {
     const onDown = (e: MouseEvent) => {
       if (controlRef.current && !controlRef.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      // The focus was in the popover, which goes away: give it back to the button
+      controlRef.current?.querySelector("button")?.focus();
+    };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
@@ -425,7 +430,7 @@ export function DataSources({ compact = false }: { compact?: boolean }) {
         <button
           type="button"
           aria-expanded={isOpen}
-          aria-controls={panelId}
+          aria-controls={isOpen ? panelId : undefined}
           onClick={() => setOpen(!isOpen)}
           className={`${buttonSecondary} max-w-full gap-2`}
           data-tooltip-id={isOpen ? undefined : "global-tooltip"}
@@ -457,7 +462,7 @@ export function DataSources({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         aria-expanded={isOpen}
-        aria-controls={panelId}
+        aria-controls={isOpen ? panelId : undefined}
         onClick={() => setOpen(!isOpen)}
         className="flex w-full cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-cerulean-blue-500"
       >
