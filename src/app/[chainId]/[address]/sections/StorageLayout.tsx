@@ -1,5 +1,6 @@
 import { StorageLayoutData, VyperStorageLayout, isSolidityStorageLayout } from "@/types/contract";
 import { formatSourceHash } from "@/utils/sourceHash";
+import { flattenVyperStorageLayout } from "@/utils/vyperStorageLayout";
 import { VscFileCode } from "react-icons/vsc";
 
 interface StorageLayoutProps {
@@ -148,9 +149,10 @@ function VyperStorageLayoutTable({
   storageLayout: VyperStorageLayout;
   sourcePath?: string;
 }) {
-  const entries = Object.entries(storageLayout).sort(([, a], [, b]) => a.slot - b.slot);
+  // One row per variable. The variables of a module (`initializes: lib`) are nested in the layout.
+  const rows = flattenVyperStorageLayout(storageLayout);
 
-  if (entries.length === 0) return null;
+  if (rows.length === 0) return null;
 
   // Track background colors based on slot changes
   let currentSlot: number | null = null;
@@ -190,17 +192,20 @@ function VyperStorageLayoutTable({
           </tr>
         </thead>
         <tbody className="bg-white divide-y divide-gray-200">
-          {entries.map(([name, entry]) => {
-            const bgColor = getBackgroundColor(entry.slot);
+          {rows.map((row) => {
+            const bgColor = getBackgroundColor(row.slot);
+            // No link for a variable of a module: the layout does not name the file of the module.
+            // No link for a name that the compiler makes (`$.nonreentrant_key`): the source does not declare it.
+            const hasDeclaration = row.isTopLevel && !row.name.startsWith("$");
 
             return (
-              <tr key={name} className={bgColor}>
-                <td className="px-2 py-2 text-center whitespace-nowrap text-sm text-gray-500">{entry.slot}</td>
-                <td className="px-2 py-2 text-center whitespace-nowrap text-sm text-gray-500">{entry.n_slots}</td>
+              <tr key={row.name} className={bgColor}>
+                <td className="px-2 py-2 text-center whitespace-nowrap text-sm text-gray-500">{row.slot}</td>
+                <td className="px-2 py-2 text-center whitespace-nowrap text-sm text-gray-500">{row.n_slots}</td>
                 <td className="px-6 py-2 whitespace-nowrap text-sm text-gray-900">
-                  <VariableLink name={name} file={sourcePath} symbol={name} />
+                  <VariableLink name={row.name} file={hasDeclaration ? sourcePath : undefined} symbol={row.name} />
                 </td>
-                <td className="px-6 py-2 whitespace-nowrap text-sm text-gray-500 font-mono">{entry.type}</td>
+                <td className="px-6 py-2 whitespace-nowrap text-sm text-gray-500 font-mono">{row.type}</td>
               </tr>
             );
           })}
