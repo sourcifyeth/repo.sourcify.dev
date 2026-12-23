@@ -245,6 +245,12 @@ export function leafError(type: string, value: FormValue): string | null {
   return null;
 }
 
+/** "1 field", "3 fields" */
+export const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** A number that names something (a token id): it has no unit, and "the largest value" makes no sense for it. */
+export const isIdName = (name: string) => /token_?id$/i.test(name);
+
 /** Counts of missing and wrong values in the form, through all tuples and arrays. */
 export function checkForm(params: AbiParam[], values: FormValue[]): { missing: number; invalid: number } {
   let missing = 0;
@@ -425,20 +431,38 @@ export function scaleDecimal(text: string, decimals: number): string | null {
   return (match[1] && digits !== "0" ? "-" : "") + digits;
 }
 
+/** An integer as decimal text: hex text (0x10) becomes 16. Text that is not a number stays as it is. */
+export function decimalOf(text: string): string {
+  const trimmed = text.trim();
+  const negative = trimmed.startsWith("-");
+  if (trimmed === "") return "";
+  try {
+    const value = BigInt(negative ? trimmed.slice(1) : trimmed);
+    return `${negative && value !== BigInt(0) ? "-" : ""}${value.toString()}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+/** For a number with a comma: in some countries it is the decimal sign, in others it groups the digits. */
+export const COMMA_PROBLEM = "Use a point as the decimal sign, and no commas.";
+
 /**
  * The value that an integer field with a unit (×10^exp) stores. A decimal number is scaled. Text that cannot
- * be scaled (hex, too many decimal places) is stored with its unit attached, so that the form counts it as
- * invalid and never sends the unscaled number. Without a unit (exp 0), the text stays as it is.
+ * be scaled (hex, too many decimal places) stores nothing: the field keeps the text and says what is wrong
+ * (unitProblem), and the form stays incomplete, so the unscaled number is never sent. Without a unit (exp 0),
+ * the text stays as it is.
  */
 export function scaledInput(text: string, exp: number): string {
   if (exp === 0 || text.trim() === "") return text;
-  return scaleDecimal(text, exp) ?? `${text} ×10^${exp}`;
+  return scaleDecimal(text, exp) ?? "";
 }
 
 /** Why an integer text does not work with the unit ×10^exp, or null. Hex works only without a unit. */
 export function unitProblem(text: string, exp: number): string | null {
   const trimmed = text.trim();
   if (exp === 0 || trimmed === "" || scaleDecimal(trimmed, exp) !== null) return null;
+  if (trimmed.includes(",")) return COMMA_PROBLEM;
   if (/^-?0x/i.test(trimmed)) return "With a unit, enter a decimal number. Hex (0x…) works only with wei ×1.";
   if (/^-?\d*\.\d+$/.test(trimmed)) return `With ×10^${exp}, enter at most ${exp} decimal places.`;
   return `With ×10^${exp}, enter a decimal number.`;

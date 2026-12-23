@@ -1,7 +1,8 @@
 "use client";
 
 import type { Fn } from "@/utils/interact/abi";
-import { Selector, argumentList } from "./ui";
+import { useDocsShown } from "./NatSpecDisplay";
+import { BreakableName, Selector, argumentList } from "./ui";
 
 /** NatSpec text with `code` in backticks shown as code. */
 export function DocText({ text }: { text: string }) {
@@ -27,8 +28,9 @@ export const returnList = (fn: Fn) =>
     : fn.outputs.map((output) => `${output.type}${output.name ? ` ${output.name}` : ""}`).join(", ");
 
 /**
- * The text of a closed row: the function name only. Overloaded functions also show
- * their argument types, because only the types tell them apart.
+ * The name of a function in the title of its card. The full name always shows, on two lines if it is long.
+ * Overloaded functions also show their argument types, because only the types tell them apart; a closed card
+ * shows at most two lines of them.
  */
 export function FunctionName({
   fn,
@@ -44,11 +46,17 @@ export function FunctionName({
 }) {
   return (
     <span
-      className={`min-w-0 truncate ${mono ? "font-mono" : ""} ${size ?? (mono ? "text-[13px]" : "text-[15px]")}`}
+      className={`min-w-0 [overflow-wrap:anywhere] ${fn.overloaded && !bold ? "line-clamp-2" : ""} ${mono ? "font-mono" : ""} ${size ?? (mono ? "text-[13px]" : "text-[15px]")}`}
       title={fn.overloaded ? fn.signature : undefined}
     >
-      <span className={`text-gray-900 ${bold ? "font-semibold" : ""}`}>{fn.name}</span>
-      {fn.overloaded && <span className="font-mono text-xs text-gray-500">{argumentList(fn)}</span>}
+      <span className={`text-gray-900 ${bold ? "font-semibold" : ""}`}>
+        <BreakableName text={fn.name} />
+      </span>
+      {fn.overloaded && (
+        <span className="font-mono text-xs text-gray-500">
+          <BreakableName text={argumentList(fn)} />
+        </span>
+      )}
     </span>
   );
 }
@@ -60,7 +68,8 @@ export function FunctionName({
 export function FunctionDetails({ fn, showSelector = true }: { fn: Fn; showSelector?: boolean }) {
   const read = fn.mutability === "view" || fn.mutability === "pure";
   const returns = read && fn.outputs.length > 0;
-  if (!showSelector && !returns && !fn.notice && !fn.dev) return <div className="pt-2" />;
+  const notes = useDocsShown() && (!!fn.notice || !!fn.dev);
+  if (!showSelector && !returns && !notes) return <div className="pt-2" />;
   return (
     <div className="mb-5 space-y-1.5 pt-1">
       {(showSelector || returns) && (
@@ -100,11 +109,13 @@ export function NatSpecNote({
   className?: string;
 }) {
   const note = NOTE_KINDS[kind];
+  // Hidden until the user clicks "Show Docs" in the function
+  if (!useDocsShown()) return null;
   return (
     // All NatSpec notes are small (12px), so that they do not compete with the form and the results
     <p className={`text-xs leading-[18px] ${kind === "user" ? "text-gray-700" : "text-gray-500"} ${className}`}>
       <span
-        className={`mr-1.5 inline-block cursor-help whitespace-nowrap rounded bg-gray-200/70 px-1.5 align-[1px] text-gray-600 text-[11px] leading-4`}
+        className="mr-1.5 inline-block cursor-help whitespace-nowrap rounded bg-gray-200/70 px-1.5 align-[1px] text-[11px] leading-4 text-gray-600"
         data-tooltip-id="global-tooltip"
         data-tooltip-content={`From the ${note.tag} tag in the source code: ${note.help}`}
       >

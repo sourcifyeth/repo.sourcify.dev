@@ -6,7 +6,7 @@ import type { ContractInteractionProps } from "./useContractFunctions";
 import { WalletProvider } from "./Wallet";
 
 /**
- * The "Read / Write Contract" section: the functions of the verified ABI, with read calls to two public
+ * The "Read/Write Contract" section: the functions of the verified ABI, with read calls to two public
  * RPC endpoints and writes from the user's browser wallet. Loaded only in the browser (see Interaction.tsx).
  */
 export default function ContractInteraction(props: ContractInteractionProps) {
