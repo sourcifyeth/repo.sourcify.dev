@@ -84,6 +84,9 @@ export const DURATION_UNITS = [
   { label: "minutes", seconds: 60 },
   { label: "hours", seconds: 3600 },
   { label: "days", seconds: 86400 },
+  { label: "weeks", seconds: 604800 },
+  // A calendar year has no fixed length: this is the 365-day year that contracts such as ENS use
+  { label: "years (365 days)", seconds: 31536000 },
 ] as const;
 
 /** A number of units as seconds: ("1.5", 3600) → "5400". Null if the result is not a whole number of seconds. */
@@ -151,6 +154,25 @@ export function rawToDate(raw: string): string | null {
   const seconds = BigInt(raw.trim());
   if (seconds > BigInt(MAX_DATE_SECONDS)) return null;
   return new Date(Number(seconds) * 1000).toISOString().slice(0, 19);
+}
+
+/**
+ * A stored timestamp as two texts for the reader: the time in UTC (what the date field takes) and the same
+ * moment in a time zone (the user's own by default), with the name of that zone. Null if it is not a date.
+ */
+export function dateTexts(raw: string, timeZone?: string): { utc: string; local: string; zone: string } | null {
+  const iso = rawToDate(raw);
+  if (iso === null) return null;
+  const date = new Date(`${iso}Z`);
+  // The Swedish form of a date is the ISO form: 2026-11-26 10:00:00
+  const format = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeStyle: "medium", timeZone });
+  return { utc: iso.replace("T", " "), local: format.format(date), zone: format.resolvedOptions().timeZone };
+}
+
+/** True if the stored timestamp is before `nowMs`. A deadline or an expiry in the past makes the call fail. */
+export function isPastDate(raw: string, nowMs: number): boolean {
+  const iso = rawToDate(raw);
+  return iso !== null && new Date(`${iso}Z`).getTime() < nowMs;
 }
 
 /* ------------------------------------------------------------------ enums */

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   amountProblem,
   amountToRaw,
+  dateTexts,
   dateToRaw,
   durationProblem,
   durationToRaw,
@@ -10,6 +11,7 @@ import {
   leaveLimit,
   maxOfType,
   rawToAmount,
+  isPastDate,
   rawToDate,
   rawToDuration,
   reachesThreshold,
@@ -122,6 +124,45 @@ describe("durations", () => {
     expect(rawToDuration("7200")).toEqual({ text: "2", unitSeconds: 3600 });
     expect(rawToDuration("61")).toEqual({ text: "61", unitSeconds: 1 });
     expect(rawToDuration("0")).toEqual({ text: "0", unitSeconds: 1 });
+  });
+
+  it("has weeks and a 365-day year, for example for a renewal", () => {
+    expect(durationToRaw("2", 604800)).toBe("1209600");
+    expect(durationToRaw("1", 31536000)).toBe("31536000");
+    expect(rawToDuration("1209600")).toEqual({ text: "2", unitSeconds: 604800 });
+    expect(rawToDuration("31536000")).toEqual({ text: "1", unitSeconds: 31536000 });
+    // Ten days is not a whole number of weeks
+    expect(rawToDuration("864000")).toEqual({ text: "10", unitSeconds: 86400 });
+  });
+});
+
+describe("the two times under a date field", () => {
+  it("gives the moment in UTC and in a time zone", () => {
+    // 2026-11-26 10:00 UTC: New York is 5 hours behind in winter, Berlin 1 hour ahead
+    expect(dateTexts("1795687200", "America/New_York")).toEqual({
+      utc: "2026-11-26 10:00:00",
+      local: "2026-11-26 05:00:00",
+      zone: "America/New_York",
+    });
+    expect(dateTexts("1795687200", "Europe/Berlin")?.local).toBe("2026-11-26 11:00:00");
+    // Summer time: Berlin is 2 hours ahead
+    expect(dateTexts("1782900000", "Europe/Berlin")).toMatchObject({
+      utc: "2026-07-01 10:00:00",
+      local: "2026-07-01 12:00:00",
+    });
+  });
+
+  it("gives nothing for a value that is not a date", () => {
+    for (const raw of ["", "abc", "-1", "253402300800"]) expect(dateTexts(raw, "UTC"), raw).toBeNull();
+  });
+
+  it("knows a date in the past", () => {
+    const now = 1795687200 * 1000;
+    expect(isPastDate("1577836800", now)).toBe(true);
+    expect(isPastDate("1795687199", now)).toBe(true);
+    expect(isPastDate("1795687200", now)).toBe(false);
+    expect(isPastDate("1795690800", now)).toBe(false);
+    expect(isPastDate("abc", now)).toBe(false);
   });
 });
 

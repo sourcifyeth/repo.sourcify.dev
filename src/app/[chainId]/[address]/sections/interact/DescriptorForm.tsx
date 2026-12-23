@@ -1,5 +1,6 @@
 "use client";
 
+import { IoWarning } from "react-icons/io5";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useState } from "react";
 import {
   type AbiParam,
@@ -23,6 +24,8 @@ import {
 } from "@/utils/interact/clearSigning/link";
 import {
   DURATION_UNITS,
+  dateTexts,
+  isPastDate,
   amountProblem,
   amountToRaw,
   dateToRaw,
@@ -358,12 +361,15 @@ function DateField({ param, value, onChange, doc, presentation }: DescribedProps
   const unusable = text !== "" && dateToRaw(text) === null ? "Enter a date and a time." : null;
   const error = unusable ?? leafError(param.type, raw);
   useReportProblem(unusable ? "wrong" : null);
+  // The field takes UTC. Under it, the same moment shows in UTC and in the user's own time zone.
+  const times = !error && raw !== "" ? dateTexts(decimalOf(raw)) : null;
+  const past = times !== null && isPastDate(decimalOf(raw), Date.now());
   return (
     <Field
       htmlFor={id}
       name={presentation.label}
       paramName={paramNameOf(param, presentation)}
-      type={`${displayTypeWithBase(param)} · date and time in UTC`}
+      type={`${displayTypeWithBase(param)} · enter the date and time in UTC`}
       doc={doc}
     >
       <input
@@ -377,6 +383,19 @@ function DateField({ param, value, onChange, doc, presentation }: DescribedProps
         className={`${inputClass} ${inputBorder(!!error)} max-w-xs`}
       />
       <FieldError id={errorId} message={error} />
+      {times && (
+        <Hint>
+          UTC: <span className="font-mono">{times.utc}</span>
+          <br />
+          Your time: <span className="font-mono">{times.local}</span> ({times.zone})
+        </Hint>
+      )}
+      {past && (
+        <p className="mt-1 flex items-start gap-1.5 text-sm leading-5 text-amber-800">
+          <IoWarning className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+          This date is in the past. A deadline or an expiry in the past makes the transaction fail.
+        </p>
+      )}
       {!error && raw !== "" && <SentValue param={param} raw={raw} />}
     </Field>
   );
@@ -503,7 +522,10 @@ export function DescribedField(props: DescribedProps) {
       {...props}
       label={presentation.label}
       paramName={paramNameOf(param, presentation)}
-      isId={props.isId || format === "nftName"}
+      // An integer that the descriptor describes, but not as an amount (a count, a chain id, a salt), is a plain
+      // number: a unit select would multiply it by 10^18 on a wrong click. Inputs that the descriptor does not
+      // describe keep the unit select of the ABI form.
+      notAmount={props.notAmount || presentation.described}
     />
   );
 }
@@ -524,18 +546,18 @@ interface DescriptorFormProps {
 }
 
 /** Where the labels come from, and what that does not mean. */
-function SourceNote({ source }: { source: ModelSource }) {
+export function SourceNote({ source, className = "-mt-2" }: { source: ModelSource; className?: string }) {
   if (source !== "registry") {
     const standard = source === "erc20" ? "ERC-20" : "ERC-721";
     return (
-      <p className="-mt-2 text-xs leading-[18px] text-gray-500">
+      <p className={`${className} text-xs leading-[18px] text-gray-500`}>
         This is a generic {standard} form. The page shows it because the contract has the {standard} functions, not
         because someone described or checked this contract. Clear Signing does not mean that the contract is safe.
       </p>
     );
   }
   return (
-    <p className="-mt-2 text-xs leading-[18px] text-gray-500">
+    <p className={`${className} text-xs leading-[18px] text-gray-500`}>
       Labels come from the ERC-7730 registry. This page does not check attestations (reviews) of the descriptor.{" "}
       <a
         href={REGISTRY_DISCLAIMER_URL}
@@ -617,7 +639,7 @@ export default function DescriptorForm({
         tokenInput={leaf.token && "steps" in leaf.token ? labelAt(leaf.token.steps) : undefined}
         chainId={ctx.chainId}
         // A number of an ERC-721 contract is a token id, not an amount
-        isId={source === "erc721"}
+        notAmount={source === "erc721"}
       />
     );
     if (arrayOf(param.type) || param.type === "tuple") {
@@ -634,7 +656,13 @@ export default function DescriptorForm({
               overlay
                 ? (at, props) => {
                     const leaf = overlay.get(at);
-                    return leaf ? described(leaf, props) : undefined;
+                    if (!leaf) return undefined;
+                    // The elements of a list share one descriptor label: add the position ("Path 1", "Path 2")
+                    const numbered =
+                      at.endsWith("[]") && props.index !== undefined
+                        ? { ...leaf, label: `${leaf.label} ${props.index + 1}` }
+                        : leaf;
+                    return described(numbered, props);
                   }
                 : undefined
             }

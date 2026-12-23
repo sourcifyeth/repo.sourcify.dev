@@ -170,6 +170,9 @@ function presentationOf(field: InputField, inputs: SigParam[], abiName: string |
     ?.split(".")
     .filter((segment) => !segment.startsWith("["))
     .pop();
+  // A field that a wallet hides (`visible: "never"`, here `hidden`) is a normal field of this form, on purpose.
+  // A wallet can hide it because the value is already in the calldata. Here the user must type every value, and
+  // a required field in a collapsed group would make it hard to see why Write is off.
   // The SDK appends each input that no descriptor field covers, with the descriptor's argument name as its label
   const described = !!field.format || field.hidden === true || field.label !== lastName;
   const native = params.nativeCurrencyAddress;

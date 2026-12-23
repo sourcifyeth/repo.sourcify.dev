@@ -16,6 +16,7 @@ const MAX_FILES = 8;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_INDEX_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_FILES = 300;
+const MAX_CACHED_ANSWERS = 500;
 
 interface LookupOptions {
   fetchImpl?: typeof fetch;
@@ -51,6 +52,8 @@ export function createDescriptorLookup({
   let loading: Promise<Record<string, unknown>> | null = null;
   let failed: { error: unknown; until: number } | null = null;
   const files = new Map<string, { descriptor: unknown; until: number }>();
+  // The answer for each contract in the registry, for as long as the index: the SDK does not run again for it
+  const answers = new Map<string, { answer: DescriptorAnswer; until: number }>();
 
   async function loadIndex(): Promise<Record<string, unknown>> {
     if (index && now() < index.until) return index.entries;
@@ -96,6 +99,8 @@ export function createDescriptorLookup({
     const path = Object.hasOwn(entries, key) ? entries[key] : undefined;
     if (path === undefined) return { status: "none" };
     if (!isDescriptorPath(path)) throw new Error(`Not a descriptor path: ${String(path)}`);
+    const known = answers.get(key);
+    if (known && now() < known.until) return known.answer;
 
     // The SDK itself walks the includes: the browser later asks for exactly the paths that it asks for here
     const used: Record<string, unknown> = {};
@@ -119,7 +124,10 @@ export function createDescriptorLookup({
       },
     });
     if (problem) throw problem;
-    return { status: "found", path, files: used };
+    const answer: DescriptorAnswer = { status: "found", path, files: used };
+    if (answers.size >= MAX_CACHED_ANSWERS) answers.delete(answers.keys().next().value!);
+    answers.set(key, { answer, until: now() + HOUR_MS });
+    return answer;
   };
 }
 
@@ -137,6 +145,15 @@ export async function answerRequest(
       { error: "The chain id must be a number, and the address 0x and 40 hex characters" },
       { status: 400 }
     );
+  }
+  // One URL for each contract: a decimal chain id without leading zeros, and a lower-case address. Every other
+  // spelling goes there, so that a cache keeps one answer for a contract, not one for each spelling.
+  const canonical = `${Number(chainId)}/${address.toLowerCase()}`;
+  if (`${chainId}/${address}` !== canonical) {
+    return new Response(null, {
+      status: 308,
+      headers: { Location: `/api/clear-signing/${canonical}`, "Cache-Control": "public, max-age=86400" },
+    });
   }
   try {
     return Response.json(await lookup(Number(chainId), address), {

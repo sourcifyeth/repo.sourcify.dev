@@ -109,6 +109,20 @@ describe("createDescriptorLookup", () => {
     await expect(createDescriptorLookup({ fetchImpl: large.fetchImpl })(1, USDT)).rejects.toThrow("too large");
   });
 
+  it("keeps the answer for a contract for an hour: the SDK does not run again for each request", async () => {
+    let time = 0;
+    const { fetchImpl } = fakeGitHub({ [INDEX]: indexText, [USDT_PATH]: usdt });
+    const lookup = createDescriptorLookup({ fetchImpl, now: () => time });
+    const first = await lookup(1, USDT);
+    time = HOUR - 1;
+    // The same object, not an equal one: the lookup did not build it again. Any letter case is the same contract.
+    expect(await lookup(1, USDT.toLowerCase())).toBe(first);
+    time = HOUR + 1;
+    const later = await lookup(1, USDT);
+    expect(later).not.toBe(first);
+    expect(later).toEqual(first);
+  });
+
   it("keeps the index and the files for an hour, then loads them again", async () => {
     let time = 0;
     const { fetchImpl, requests } = fakeGitHub({ [INDEX]: indexText, [USDT_PATH]: usdt });
@@ -185,9 +199,26 @@ describe("answerRequest", () => {
     expect(requests).toEqual([]);
   });
 
+  it("sends every other spelling of a contract to its one URL, without a download", async () => {
+    const { fetchImpl, requests } = fakeGitHub({ [INDEX]: indexText });
+    const lookup = createDescriptorLookup({ fetchImpl });
+    const one = `/api/clear-signing/1/${USDT.toLowerCase()}`;
+    for (const [chainId, address] of [
+      ["1", USDT],
+      ["1", USDT.toUpperCase().replace("0X", "0x")],
+      ["01", USDT.toLowerCase()],
+      ["0001", USDT],
+    ]) {
+      const response = await answerRequest(lookup, chainId, address);
+      expect(response.status, `${chainId} ${address}`).toBe(308);
+      expect(response.headers.get("Location")).toBe(one);
+    }
+    expect(requests).toEqual([]);
+  });
+
   it("lets caches keep an answer, also 'none'", async () => {
     const { fetchImpl } = fakeGitHub({ [INDEX]: indexText });
-    const response = await answerRequest(createDescriptorLookup({ fetchImpl }), "1", USDC);
+    const response = await answerRequest(createDescriptorLookup({ fetchImpl }), "1", USDC.toLowerCase());
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ status: "none" });
     expect(response.headers.get("Cache-Control")).toContain("s-maxage=3600");
@@ -196,7 +227,7 @@ describe("answerRequest", () => {
   it("answers 503, not cached, when GitHub is down: not the same as 'none'", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fetchImpl } = fakeGitHub({ [INDEX]: new Error("down") });
-    const response = await answerRequest(createDescriptorLookup({ fetchImpl }), "1", USDT);
+    const response = await answerRequest(createDescriptorLookup({ fetchImpl }), "1", USDT.toLowerCase());
     expect(response.status).toBe(503);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
   });

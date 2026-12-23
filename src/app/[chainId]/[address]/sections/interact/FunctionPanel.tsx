@@ -34,7 +34,7 @@ import {
   watchTransaction,
 } from "@/utils/interact/wallet";
 import { GapNote, Provenance, SourcesFailed, useSources } from "./DataSources";
-import DescriptorForm from "./DescriptorForm";
+import DescriptorForm, { SourceNote } from "./DescriptorForm";
 import { FieldProblemsProvider, useFieldProblems } from "./FormProblems";
 import ParamField, { Field } from "./ParamField";
 import { ErrorBox, RawData, ValueTree } from "./ResultView";
@@ -358,6 +358,12 @@ export default function FunctionPanel({ fn, ctx, autoRead, clear, wantedForm, on
           <p className="pt-2 text-lg leading-7 text-gray-900">
             <span className="text-gray-500">Action:</span> <span className="font-semibold">{clear.link.intent}</span>
           </p>
+        )}
+
+        {/* A function without inputs has no form, but its "Action:" line is still the descriptor's text: say
+            where it comes from */}
+        {clear && formKind === "clear" && fn.inputs.length === 0 && !payable && (
+          <SourceNote source={clear.source} className="-mt-3" />
         )}
 
         {/* The inputs. The clear signing form has a "Fields" title in the style of the "Action:" label, with a

@@ -36,7 +36,8 @@ describe("loadInputModels", () => {
   it("asks only our own route", async () => {
     const { fetchImpl, urls } = fakeRoute(await usdtAnswer());
     const result = await loadInputModels(1, USDT, null, { fetchImpl });
-    expect(urls).toEqual([`/api/clear-signing/1/${USDT}`]);
+    // The lower-case address is the one spelling that the route answers without a redirect
+    expect(urls).toEqual([`/api/clear-signing/1/${USDT.toLowerCase()}`]);
     expect(result).toMatchObject({ source: "registry", failed: false });
     expect(result.models.map((model) => model.signature)).toEqual([
       "transfer(address _to, uint256 _value)",

@@ -41,8 +41,10 @@ export interface FieldProps {
   paramName?: string;
   /** Shown after the type, e.g. "raw amount, no decimals" */
   typeNote?: string;
-  /** For an integer that names something (a token id): no unit and no "Max" */
-  isId?: boolean;
+  /** For an integer that is not an amount (a token id, a count, a chain id): no unit select and no "Max" */
+  notAmount?: boolean;
+  /** For an element of a list: its position, from 0. A descriptor's label gets it ("Path 1", "Path 2"). */
+  index?: number;
   /** For a struct: its fields show at once. Only the single input of a function starts open. */
   defaultOpen?: boolean;
   /** For a struct or a list: a control at the end of its title bar (the "remove this item" button of a list) */
@@ -120,7 +122,14 @@ const UNITS = [
   { exp: 18, label: "ether ×10^18" },
 ];
 
-function IntegerInput({ param, value, onChange, isId, id, errorId }: FieldProps & { id: string; errorId: string }) {
+function IntegerInput({
+  param,
+  value,
+  onChange,
+  notAmount,
+  id,
+  errorId,
+}: FieldProps & { id: string; errorId: string }) {
   const stored = typeof value === "string" ? value : "";
   const [text, setText] = useState(stored);
   const [exp, setExp] = useState(0);
@@ -140,7 +149,7 @@ function IntegerInput({ param, value, onChange, isId, id, errorId }: FieldProps 
   const error = unusable ?? leafError(param.type, stored);
   useReportProblem(unusable ? "wrong" : null);
   // Amounts get a "Max" helper, as on Blockscout (approvals often use the largest value)
-  const plain = isEnum || isId || isIdName(param.name);
+  const plain = isEnum || notAmount || isIdName(param.name);
   const canMax = !plain && !param.type.startsWith("int") && bits >= 128 && text === "";
   const hasUnits = !plain && bits >= 64;
   const looksDecimal = hasUnits && exp === 0 && /^-?\d*\.\d*$/.test(text.trim()) && text.trim() !== ".";
@@ -217,7 +226,17 @@ function IntegerInput({ param, value, onChange, isId, id, errorId }: FieldProps 
 
 /* ------------------------------------------------------------ single value */
 
-export function LeafField({ param, value, onChange, doc, fallbackName, label, paramName, typeNote, isId }: FieldProps) {
+export function LeafField({
+  param,
+  value,
+  onChange,
+  doc,
+  fallbackName,
+  label,
+  paramName,
+  typeNote,
+  notAmount,
+}: FieldProps) {
   const id = useId();
   const errorId = `${id}-error`;
   const { connection } = useWallet();
@@ -257,7 +276,7 @@ export function LeafField({ param, value, onChange, doc, fallbackName, label, pa
   if (/^u?int\d*$/.test(param.type)) {
     return (
       <Field htmlFor={id} name={name} paramName={paramName} type={type} doc={doc}>
-        <IntegerInput param={param} value={value} onChange={onChange} isId={isId} id={id} errorId={errorId} />
+        <IntegerInput param={param} value={value} onChange={onChange} notAmount={notAmount} id={id} errorId={errorId} />
       </Field>
     );
   }
@@ -556,6 +575,7 @@ export default function ParamField(props: FieldProps) {
                   value={item}
                   onChange={(next) => setItem(index, next)}
                   fallbackName={`${name}[${index}]`}
+                  index={index}
                   renderLeaf={renderLeaf}
                   at={inside("[]")}
                   groupAction={isSimple || array.length !== null ? undefined : removeButton(index, false)}

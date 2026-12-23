@@ -69,7 +69,7 @@ export function loadDescriptor(
   if (!load) {
     load = withTimeout(
       (async () => {
-        const response = await fetchImpl(`/api/clear-signing/${chainId}/${address}`);
+        const response = await fetchImpl(`/api/clear-signing/${chainId}/${address.toLowerCase()}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const answer = (await response.json()) as DescriptorAnswer;
         if (answer?.status !== "none" && answer?.status !== "found") throw new Error("Unexpected answer");
