@@ -12,12 +12,15 @@ import {
   groupDigits,
   leafError,
 } from "@/utils/interact/abi";
+import type { InputPathStep } from "@ethereum-sourcify/clear-signing/builder";
 import type { RefusedValue } from "@/utils/interact/clearSigning/crossCheck";
 import {
   type LinkedItem,
   type LinkedModel,
   type Presentation,
   clearAmountsOfChangedTokens,
+  positionSteps,
+  startsAt,
   tokenAddressOf,
   valueAt,
   withValueAt,
@@ -41,7 +44,6 @@ import {
   storedToDuration,
 } from "@/utils/interact/clearSigning/parsers";
 import type { ModelSource } from "@/utils/interact/clearSigning/registry";
-import type { PathStep } from "@/utils/interact/clearSigning/signature";
 import { REGISTRY_DISCLAIMER_URL } from "@/utils/interact/clearSigning/source";
 import { type TokenInfo, readTokenInfo } from "@/utils/interact/clearSigning/token";
 import type { CallContext } from "@/utils/interact/types";
@@ -588,14 +590,14 @@ export default function DescriptorForm({
 }: DescriptorFormProps) {
   // The label of the input at (or around) the steps: for "fill the token first"
   const inputs = link.items.flatMap((entry) => (entry.kind === "group" ? entry.items : [entry]));
-  const labelAt = (steps: PathStep[]): string | undefined => {
+  const labelAt = (steps: InputPathStep[]): string | undefined => {
     for (const entry of inputs) {
-      if (entry.kind === "input" && entry.steps.every((step, i) => steps[i] === step)) return entry.presentation.label;
+      if (entry.kind === "input" && startsAt(steps, entry.steps)) return entry.presentation.label;
     }
     return undefined;
   };
-  const isAt = (steps: PathStep[], value: RefusedValue) =>
-    value.steps !== null && steps.every((step, i) => value.steps![i] === step);
+  // `positions`: where an input is in the form
+  const isAt = (positions: number[], value: RefusedValue) => value.steps !== null && startsAt(value.steps, positions);
   const noInput = refused.filter(
     (value) => !inputs.some((entry) => entry.kind === "input" && isAt(entry.steps, value))
   );
@@ -620,7 +622,7 @@ export default function DescriptorForm({
     if (entry.kind === "value") return <div key={key}>{valueField(entry.presentation.label)}</div>;
 
     const { steps, param, presentation, overlay } = entry;
-    const value = valueAt(values, steps) ?? emptyValue(param);
+    const value = valueAt(values, positionSteps(steps)) ?? emptyValue(param);
     const onChange = (next: FormValue) =>
       setValues((current) =>
         clearAmountsOfChangedTokens(link.items, current, withValueAt(current, steps, next), ctx.address)

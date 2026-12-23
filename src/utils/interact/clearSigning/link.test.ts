@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type InputModel, buildCalldata, getCalldataInputModels } from "@ethereum-sourcify/clear-signing/builder";
+import {
+  type InputField,
+  type InputModel,
+  type InputParameter,
+  buildCalldata,
+  getCalldataInputModels,
+  resolveInputPath,
+} from "@ethereum-sourcify/clear-signing/builder";
 import { type AbiEntry, type Fn, type FormValue, emptyValue, encodeCall } from "../abi";
 import { crossCheck, toSdkValues } from "./crossCheck";
 import {
@@ -17,16 +24,20 @@ import {
 } from "./fixtures";
 import {
   type LinkedItem,
+  canonicalSignature,
   clearAmountsOfChangedTokens,
+  hasUniqueNames,
   intentText,
   linkModel,
   linkModels,
   paramAt,
+  positionSteps,
+  startsAt,
+  stepsKey,
   tokenAddressOf,
   valueAt,
   withValueAt,
 } from "./link";
-import { parseSignature } from "./signature";
 
 const modelsOf = async (chainId: number, address: string, standard?: "erc20" | "erc721") =>
   (
@@ -42,6 +53,30 @@ const inputs = (items: LinkedItem[]) =>
   items.flatMap((item) => (item.kind === "input" ? [item] : item.kind === "group" ? inputsOfGroup(item.items) : []));
 const inputsOfGroup = (items: LinkedItem[]): Array<Extract<LinkedItem, { kind: "input" }>> => inputs(items);
 const SPENDER = "0x1234567890abcdef1234567890abcdef12345678";
+
+/**
+ * The SDK's model for a made-up descriptor with one function: the way to get the SDK's parsed inputs for any
+ * signature. Without descriptor fields, the SDK appends every input.
+ */
+async function modelOf(signature: string, fields: Array<Record<string, unknown>> = []): Promise<InputModel> {
+  const address = "0x00000000000000000000000000000000000a11ce";
+  const descriptor = {
+    context: { contract: { deployments: [{ chainId: 1, address }] } },
+    metadata: { owner: "Test" },
+    display: { formats: { [signature]: { intent: "Test", fields } } },
+  };
+  const { models, warnings } = await getCalldataInputModels(1, address, {
+    descriptorResolverOptions: {
+      type: "custom",
+      resolver: {
+        index: { calldataIndex: { [`eip155:1:${address}`]: "test.json" }, typedDataIndex: {} },
+        fetchDescriptor: async () => descriptor as never,
+      },
+    },
+  });
+  if (!models?.[0]) throw new Error(`No model for ${signature}: ${JSON.stringify(warnings)}`);
+  return models[0];
+}
 
 describe("linkModels", () => {
   it("links the USDT descriptor to an ABI with other argument names, by position", async () => {
@@ -77,7 +112,7 @@ describe("linkModels", () => {
       ["Beneficiary", [0, 3]],
       ["Price Limit", [0, 6]],
     ]);
-    expect(items[2].presentation.token).toEqual({ kind: "input", steps: [0, 0] });
+    expect(items[2].presentation.token).toEqual({ kind: "input", steps: positionSteps([0, 0]) });
     expect(items[4].presentation).toMatchObject({ format: "unit", decimals: 4, base: "%" });
     // Inputs that the descriptor does not describe keep the name of the ABI
     expect(items[0].presentation.described).toBe(false);
@@ -161,16 +196,20 @@ describe("linkModels", () => {
 
   it("gives no link if the model does not fit the function", () => {
     const fn = functionOf(ABIS.token, "approve");
-    const model = (signature: string, fields: InputModel["fields"]): InputModel => ({
+    // A model as the SDK gives it: `inputs` are the parsed arguments of the signature
+    const model = (signature: string, fields: InputField[], types = ["address", "uint256"]): InputModel => ({
       signature,
       selector: fn.selector,
+      inputs: [...signature.matchAll(/ (\w+)[,)]/g)].map((match, i) => ({ name: match[1], type: types[i] })),
       fields,
     });
     const spender = { label: "Spender", path: "_spender", type: "address" };
     const value = { label: "Amount", path: "_value", type: "uint256" };
     expect(linkModel(model("approve(address _spender, uint256 _value)", [spender, value]), fn)).not.toBeNull();
     // Other types (a selector collision or a wrong descriptor)
-    expect(linkModel(model("approve(address _spender, uint128 _value)", [spender, value]), fn)).toBeNull();
+    expect(
+      linkModel(model("approve(address _spender, uint128 _value)", [spender, value], ["address", "uint128"]), fn)
+    ).toBeNull();
     // An input that the model does not show: the form could not be filled
     expect(linkModel(model("approve(address _spender, uint256 _value)", [spender]), fn)).toBeNull();
     // The same input twice
@@ -189,14 +228,118 @@ describe("value access", () => {
   it("reads and replaces a value at its steps", () => {
     const values = fn.inputs.map(emptyValue);
     const next = withValueAt(values, [0, 4], "1000");
-    expect(valueAt(next, [0, 4])).toBe("1000");
-    expect(valueAt(values, [0, 4])).toBe("");
-    expect(valueAt(next, [0, 0])).toBe("");
-    expect(valueAt(["1", ["a", "b"]], [1, { index: -1 }])).toBe("b");
-    expect(valueAt(["1", []], [1, { index: 0 }])).toBeUndefined();
-    expect(paramAt(fn.inputs, [0, 4])!.name).toBe("amountIn");
-    expect(paramAt(functionOf(ABIS.formats, "schedule").inputs, [5, "[]", 1])!.name).toBe("amount");
-    expect(paramAt(fn.inputs, [3])).toBeNull();
+    expect(valueAt(next, positionSteps([0, 4]))).toBe("1000");
+    expect(valueAt(values, positionSteps([0, 4]))).toBe("");
+    expect(valueAt(next, positionSteps([0, 0]))).toBe("");
+    const second = { kind: "parameter", position: 1 } as const;
+    expect(valueAt(["1", ["a", "b"]], [second, { kind: "element", index: -1 }])).toBe("b");
+    expect(valueAt(["1", []], [second, { kind: "element", index: 0 }])).toBeUndefined();
+    // "Each element" of a list and a byte slice are not one value
+    expect(valueAt(["1", ["a", "b"]], [second, { kind: "element" }])).toBeUndefined();
+    expect(
+      valueAt(
+        ["0x1234"],
+        [
+          { kind: "parameter", position: 0 },
+          { kind: "slice", start: 0, end: 1 },
+        ]
+      )
+    ).toBeUndefined();
+    expect(paramAt(fn.inputs, positionSteps([0, 4]))!.name).toBe("amountIn");
+    expect(
+      paramAt(functionOf(ABIS.formats, "schedule").inputs, [
+        { kind: "parameter", position: 5 },
+        { kind: "element" },
+        second,
+      ])!.name
+    ).toBe("amount");
+    expect(paramAt(fn.inputs, positionSteps([3]))).toBeNull();
+    expect(
+      paramAt(fn.inputs, [
+        { kind: "parameter", position: 0 },
+        { kind: "slice", start: 0 },
+      ])
+    ).toBeNull();
+  });
+});
+
+describe("the descriptor's side: what the page still checks itself", () => {
+  const SWAP =
+    "exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)";
+
+  it("builds the canonical signature from the SDK's parsed inputs, to compare it with the verified ABI", async () => {
+    expect(canonicalSignature(await modelOf("transfer(address _to, uint256 _value)"))).toBe(
+      "transfer(address,uint256)"
+    );
+    expect(canonicalSignature(await modelOf(SWAP))).toBe(
+      "exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))"
+    );
+    expect(
+      canonicalSignature(await modelOf("f((address token, uint256[2][] amounts)[] orders, bytes32[4] proof)"))
+    ).toBe("f((address,uint256[2][])[],bytes32[4])");
+    expect(canonicalSignature(await modelOf("deposit()"))).toBe("deposit()");
+    // A text without a function name is no signature
+    expect(canonicalSignature({ signature: "(address)", inputs: [{ name: "a", type: "address" }] })).toBeNull();
+    expect(canonicalSignature({ signature: "not a signature", inputs: [] })).toBeNull();
+  });
+
+  it("finds repeated names: the SDK would resolve a path to the first one only", () => {
+    const a: InputParameter = { name: "a", type: "address" };
+    expect(hasUniqueNames([a, { name: "b", type: "uint256" }])).toBe(true);
+    expect(hasUniqueNames([a, { name: "a", type: "uint256" }])).toBe(false);
+    expect(hasUniqueNames([{ name: "s", type: "tuple", components: [a, { name: "a", type: "uint256" }] }])).toBe(false);
+  });
+
+  it("names the place of a value as the form does, from the SDK's steps", async () => {
+    const lists = (await modelOf("f((address token, uint256 amount)[] orders, address[] path, address to)")).inputs;
+    const swap = (await modelOf(SWAP)).inputs;
+    expect(stepsKey(resolveInputPath(swap, "params.amountIn")!)).toBe("0.4");
+    expect(stepsKey(resolveInputPath(lists, "orders.[].amount")!)).toBe("0.[].1");
+    expect(stepsKey(resolveInputPath(lists, "orders.[].amount")!.slice(1))).toBe("[].1");
+    expect(stepsKey(resolveInputPath(lists, "path.[-1]")!)).toBe("1.[-1]");
+    expect(startsAt(resolveInputPath(lists, "path.[-1]")!, [1])).toBe(true);
+    expect(startsAt(resolveInputPath(lists, "path.[-1]")!, [0])).toBe(false);
+    expect(startsAt(resolveInputPath(swap, "params.amountIn")!, [0, 4])).toBe(true);
+    expect(startsAt(resolveInputPath(swap, "params.amountIn")!, [0, 4, 0])).toBe(false);
+  });
+
+  it("does not take one element of a list, or a byte slice, as an input or as the place of a token", async () => {
+    const abi = [
+      {
+        type: "function",
+        name: "f",
+        inputs: [
+          { type: "address[]", name: "route" },
+          { type: "bytes", name: "packed" },
+          { type: "uint256", name: "amount" },
+        ],
+        outputs: [],
+      },
+    ];
+    const fn = functionsOf(abi)[0];
+    const signature = "f(address[] path, bytes data, uint256 amount)";
+    const amount = (params: Record<string, unknown>) => ({
+      path: "amount",
+      label: "Amount",
+      format: "tokenAmount",
+      params,
+    });
+    const tokenOf = async (params: Record<string, unknown>) => {
+      const linked = linkModel(await modelOf(signature, [amount(params)]), fn)!;
+      return inputs(linked.items).find((item) => item.presentation.label === "Amount")!.presentation.token;
+    };
+    // One element of a list is one value: the token can be there
+    expect(await tokenOf({ tokenPath: "path.[-1]" })).toEqual({
+      kind: "input",
+      steps: [
+        { kind: "parameter", position: 0 },
+        { kind: "element", index: -1 },
+      ],
+    });
+    // Each element of a list, and a slice of bytes, are not one address: the amount takes the raw number
+    expect(await tokenOf({ tokenPath: "path.[]" })).toBeNull();
+    expect(await tokenOf({ tokenPath: "data.[-20:]" })).toBeNull();
+    expect(await tokenOf({ tokenPath: "nope" })).toBeNull();
   });
 });
 
@@ -274,22 +417,22 @@ describe("the two encoders", () => {
     ]);
   });
 
-  it("catches a descriptor that writes `uint` for `uint256`", () => {
-    // SDK 0.4.2 takes the selector from the text of the signature as it is: for `f(uint amount)` it gives the
-    // selector of "f(uint)", not of "f(uint256)". The model of such a descriptor then matches no function (no
-    // clear signing form). If it ever did, the two encoders would disagree, and nothing would be sent.
-    const abi = [{ type: "function", name: "f", inputs: [{ type: "uint256", name: "amount" }], outputs: [] }];
+  it("takes a descriptor that writes `uint` for `uint256`", async () => {
+    // Since SDK 0.5.0 the SDK reads `uint` as `uint256` before it hashes. Before, it gave such a key the selector
+    // of "f(uint)", so the function got no clear signing form.
+    const abi = [{ type: "function", name: "f", inputs: [{ type: "uint256", name: "value" }], outputs: [] }];
     const fn = functionsOf(abi)[0];
-    const model: InputModel = { signature: "f(uint amount)", selector: fn.selector, fields: [] };
-    const link = linkModel({ ...model, fields: [{ label: "amount", path: "amount", type: "uint256" }] }, fn)!;
-    const calldata = encodeCall(fn, ["1"])!;
-    expect(crossCheck(model, link.inputs, fn.inputs, ["1"], calldata, buildCalldata)).toEqual({ status: "mismatch" });
-    expect(
-      crossCheck({ ...model, signature: "f(uint256 amount)" }, link.inputs, fn.inputs, ["1"], calldata, buildCalldata)
-    ).toEqual({ status: "ok" });
+    const model = await modelOf("f(uint amount)", [{ path: "amount", label: "Amount", format: "raw" }]);
+    expect(model.selector).toBe(fn.selector);
+    expect(model.inputs).toEqual([{ name: "amount", type: "uint256" }]);
+    const link = linkModels([model], [fn]).get(fn.id)!;
+    expect(inputs(link.items).map((item) => [item.presentation.label, item.steps])).toEqual([["Amount", [0]]]);
+    expect(crossCheck(model, link.inputs, fn.inputs, ["1"], encodeCall(fn, ["1"])!, buildCalldata)).toEqual({
+      status: "ok",
+    });
   });
 
-  it("gives the same calldata for nested lists, fixed lists, and arguments without a name", () => {
+  it("gives the same calldata for nested lists, fixed lists, and arguments without a name", async () => {
     const id = `0x${"ab".repeat(32)}`;
     const cases: Array<[string, AbiEntry["inputs"], FormValue[]]> = [
       [
@@ -351,15 +494,9 @@ describe("the two encoders", () => {
     ];
     for (const [signature, inputs, values] of cases) {
       const fn = functionsOf([{ type: "function", name: signature[0], inputs, outputs: [] }])[0];
-      const parsed = parseSignature(signature)!;
-      const check = crossCheck(
-        { signature, selector: fn.selector, fields: [] },
-        parsed.inputs,
-        fn.inputs,
-        values,
-        encodeCall(fn, values)!,
-        buildCalldata
-      );
+      // The SDK's own parse of the signature gives the names for its encoder
+      const model = await modelOf(signature);
+      const check = crossCheck(model, model.inputs, fn.inputs, values, encodeCall(fn, values)!, buildCalldata);
       expect(check, signature).toEqual({ status: "ok" });
     }
   });
@@ -375,11 +512,14 @@ describe("the two encoders", () => {
     expect(check(buildCalldata, calldata.slice(0, -2) + "00")).toEqual({ status: "mismatch" });
     const refused = (path: string) => check(() => ({ errors: [{ path, code: "OUT_OF_RANGE", message: "Too large" }] }));
     // The message goes to the input that the SDK names; an error on the whole call belongs to no input
-    expect(refused("_value")).toEqual({ status: "refused", values: [{ steps: [1], message: "Too large" }] });
+    expect(refused("_value")).toEqual({
+      status: "refused",
+      values: [{ steps: positionSteps([1]), message: "Too large" }],
+    });
     expect(refused("")).toEqual({ status: "refused", values: [{ steps: null, message: "Too large" }] });
     expect(crossCheck(linked.model, linked.inputs, fn.inputs, ["0x12", "1"], calldata, buildCalldata)).toMatchObject({
       status: "refused",
-      values: [{ steps: [0], message: "Address must be 20 bytes" }],
+      values: [{ steps: positionSteps([0]), message: "Address must be 20 bytes" }],
     });
     expect(
       check(() => {

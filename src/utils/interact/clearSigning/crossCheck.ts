@@ -5,20 +5,27 @@
  * This guards against a bug in one of the two encoders. It does not guard against a wrong descriptor: both encode
  * the same values, with a signature that `linkModel` already compared with the verified ABI.
  */
-import type { BuildInputError, InputModel } from "@ethereum-sourcify/clear-signing/builder";
+import {
+  type BuildInputError,
+  type InputModel,
+  type InputParameter,
+  type InputPathStep,
+  resolveInputPath,
+} from "@ethereum-sourcify/clear-signing/builder";
 import { type AbiParam, type FormValue, arrayOf, elementParam } from "../abi";
-import { type PathStep, type SigParam, resolvePath } from "./signature";
 
+// The SDK's encoder reads only the signature and the fields of a model
 type BuildCalldata = (
-  model: InputModel,
+  model: Pick<InputModel, "signature" | "fields">,
   values: Record<string, unknown>
 ) => { data: string } | { errors: BuildInputError[] };
 
-function toSdkValue(sig: SigParam, param: AbiParam, value: FormValue | undefined): unknown {
+/** `sig`: the descriptor's parameter (for the names of struct fields); `param`: the same parameter in the verified ABI. */
+function toSdkValue(sig: InputParameter, param: AbiParam, value: FormValue | undefined): unknown {
   if (arrayOf(param.type)) {
     const element = elementParam(param);
-    const inner: SigParam = { ...sig, dims: sig.dims.slice(0, -1) };
-    return (Array.isArray(value) ? value : []).map((item) => toSdkValue(inner, element, item));
+    // The elements of a list have the struct fields of the list's parameter
+    return (Array.isArray(value) ? value : []).map((item) => toSdkValue(sig, element, item));
   }
   if (param.type === "tuple") {
     const fields = Array.isArray(value) ? value : [];
@@ -40,13 +47,17 @@ function toSdkValue(sig: SigParam, param: AbiParam, value: FormValue | undefined
  * The form values in the shape that `buildCalldata` of the SDK takes: an object with the descriptor's argument
  * names; a struct is an object, a list is an array, numbers are decimal text.
  */
-export function toSdkValues(inputs: SigParam[], params: AbiParam[], values: FormValue[]): Record<string, unknown> {
+export function toSdkValues(
+  inputs: InputParameter[],
+  params: AbiParam[],
+  values: FormValue[]
+): Record<string, unknown> {
   return Object.fromEntries(inputs.map((sig, i) => [sig.name, toSdkValue(sig, params[i], values[i])]));
 }
 
 /** A value that the SDK does not accept. `steps`: where it is in the form; null if it belongs to no single input. */
 export interface RefusedValue {
-  steps: PathStep[] | null;
+  steps: InputPathStep[] | null;
   message: string;
 }
 
@@ -59,8 +70,8 @@ export type CrossCheck =
 
 /** Encodes the same values with the SDK and compares with the calldata of viem. */
 export function crossCheck(
-  model: InputModel,
-  inputs: SigParam[],
+  model: Pick<InputModel, "signature" | "fields">,
+  inputs: InputParameter[],
   params: AbiParam[],
   values: FormValue[],
   viemCalldata: string,
@@ -79,7 +90,7 @@ export function crossCheck(
     return {
       status: "refused",
       values: result.errors.map((error) => ({
-        steps: error.path ? resolvePath(inputs, error.path) : null,
+        steps: (error.path && resolveInputPath(inputs, error.path)) || null,
         message: error.message,
       })),
     };
