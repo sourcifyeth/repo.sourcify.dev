@@ -4,7 +4,7 @@ export interface FileNode {
   type: "file" | "folder";
   path: string;
   isOpen?: boolean;
-  children?: Record<string, FileNode> | FileNode[];
+  children?: FileNode[];
   content?: string;
   isTarget?: boolean;
   // Library code (dependencies such as OpenZeppelin). A folder is library code if all its files are.
